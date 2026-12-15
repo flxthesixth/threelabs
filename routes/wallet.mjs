@@ -1,0 +1,72 @@
+import { readFileSync } from 'node:fs';
+import { escape, form, input, send, redirect } from '../lib/http.mjs';
+import { audit } from '../lib/db.mjs';
+import { schema as walletSchema, validAddress, createChallenge, verifyChallenge, verifiedWallet, CHALLENGE_MINUTES } from '../lib/wallet.mjs';
+
+const client = readFileSync(new URL('../public/wallet.js', import.meta.url), 'utf8');
+const safeNext = x => /^\/raffles\/\d+$/.test(x || '') ? x : '/mine';
+const script = '<script src="/wallet.js" defer></script>';
+const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escape(value)}">`;
+
+export const schema = walletSchema;
+
+// Open entries in raffles that need a wallet follow the member's current verified wallet.
+const openWalletEntries = "SELECT e.raffle_id FROM raffle_entries e JOIN raffles r ON r.id=e.raffle_id WHERE e.member_id=? AND r.needs_wallet=1 AND r.status='open' AND r.closes_at>?";
+
+const reasons = {
+  expired: 'This signing request expired or was already used. Start again.',
+  mismatch: 'The signature does not match that wallet and message. Sign the exact message with the same wallet.',
+  taken: 'That wallet is already verified by another member.',
+};
+
+export async function handle({ res, path, post, data, user, db, view, url, origin }) {
+  if (path === '/wallet.js' && !post) {
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+    res.end(client); return true;
+  }
+  if (path === '/wallet' && !post) {
+    const current = verifiedWallet(db, user), next = safeNext(url.searchParams.get('next'));
+    const verifiedAt = current ? db.prepare('SELECT wallet_verified_at FROM members WHERE id=?').get(user).wallet_verified_at : '';
+    const body = (current
+      ? `<p>Verified wallet: <code>${escape(current)}</code> · since ${escape(verifiedAt.slice(0, 10))}</p>${form('/wallet/remove', '', 'Remove wallet')}<p><small>Removing it also takes you out of open raffles that need a wallet.</small></p><h2>Use a different wallet</h2>`
+      : `<p>Prove you own an EVM wallet by signing a short message. Signing is free, sends no transaction, and gives the site no access to your funds. Raffles that pay out to a wallet use this verified wallet.</p>`)
+      + form('/wallet/challenge', hidden('next', next) + input('address', 'Wallet address (0x...)', { required: true }).replace('<input ', '<input id="address" ') + '<button type="button" id="connect-wallet" data-needs-wallet hidden>Connect browser wallet</button>', 'Get message to sign')
+      + `<p id="wallet-status"><small>One wallet per member, and each wallet can belong to one member.</small></p>${script}`;
+    send(res, 200, view('Wallet', body), { scripts: true }); return true;
+  }
+  if (path === '/wallet/challenge' && post) {
+    const address = (data.address || '').trim();
+    if (!validAddress(address)) return send(res, 400, view('Invalid wallet', '<p>Enter an EVM address that starts with 0x and has 40 hex characters.</p><p><a href="/wallet">Back</a></p>')), true;
+    const { nonce, message } = createChallenge(db, { memberId: user, address, origin });
+    const signer = message.split('\n')[1];
+    const body = `<p>Sign this exact message with <code>${escape(signer)}</code> within ${CHALLENGE_MINUTES} minutes.</p><pre id="message" style="white-space:pre-wrap">${escape(message)}</pre>`
+      + form('/wallet/verify', hidden('nonce', nonce) + hidden('next', safeNext(data.next)) + `<button type="button" id="sign-message" data-address="${escape(signer)}" data-needs-wallet hidden>Sign with browser wallet</button>` + '<label>Signature (0x..., from your wallet)<textarea id="signature" name="signature" required></textarea></label>', 'Verify wallet')
+      + `<p id="wallet-status"></p>${script}`;
+    send(res, 200, view('Sign to verify', body), { scripts: true }); return true;
+  }
+  if (path === '/wallet/verify' && post) {
+    const result = verifyChallenge(db, { memberId: user, nonce: data.nonce, signature: data.signature, origin });
+    if (!result.ok) return send(res, result.reason === 'taken' ? 409 : 400, view('Wallet not verified', `<p>${reasons[result.reason]}</p><p><a href="/wallet">Back to wallet</a></p>`)), true;
+    const now = new Date().toISOString();
+    db.exec('BEGIN IMMEDIATE'); try {
+      db.prepare('UPDATE members SET wallet=?, wallet_verified_at=? WHERE id=?').run(result.address, now, user);
+      for (const { raffle_id } of db.prepare(openWalletEntries).all(user, now)) db.prepare('UPDATE raffle_entries SET wallet=?, wallet_verified=1 WHERE raffle_id=? AND member_id=?').run(result.address, raffle_id, user);
+      audit(db, user, 'wallet_verify', result.address);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    redirect(res, safeNext(data.next)); return true;
+  }
+  if (path === '/wallet/remove' && post) {
+    const current = verifiedWallet(db, user);
+    if (!current) return redirect(res, '/wallet'), true;
+    const now = new Date().toISOString();
+    db.exec('BEGIN IMMEDIATE'); try {
+      for (const { raffle_id } of db.prepare(openWalletEntries).all(user, now)) db.prepare('DELETE FROM raffle_entries WHERE raffle_id=? AND member_id=?').run(raffle_id, user);
+      db.prepare("UPDATE members SET wallet='', wallet_verified_at='' WHERE id=?").run(user);
+      audit(db, user, 'wallet_remove', current);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    redirect(res, '/wallet'); return true;
+  }
+  return false;
+}

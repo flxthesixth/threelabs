@@ -102,13 +102,17 @@ test('raffles: members join once with a wallet, draw is fair, verifiable and ski
     const before = await (await t.get(ALICE, path)).text();
     assert.match(before, new RegExp(r.seed_hash));
     assert.doesNotMatch(before, new RegExp(r.seed), 'seed stays secret until the draw');
-    assert.equal((await t.post(ALICE, `${path}/enter`, { wallet: '0x123' })).status, 400);
     const wallet = '0x' + 'a'.repeat(40);
-    assert.equal((await t.post(ALICE, `${path}/enter`, { wallet })).status, 303);
-    assert.equal((await t.post(ALICE, `${path}/enter`, { wallet })).status, 303, 'joining twice keeps one entry');
-    assert.equal((await t.post(BOB, `${path}/enter`, { wallet: '0x' + 'b'.repeat(40) })).status, 303);
-    assert.equal((await t.post(ADMIN, `${path}/enter`, { wallet: '0x' + 'c'.repeat(40) })).status, 303);
+    assert.equal((await t.post(ALICE, `${path}/enter`, { wallet })).status, 409, 'a typed wallet is not enough: a verified wallet is needed');
+    assert.match(before, /wallet\?next=\/raffles\/\d+/, 'the raffle page links to wallet verification');
+    // Verified wallets (the signing flow itself is covered in wallet.test.mjs).
+    for (const [id, w] of [[ALICE, wallet], [BOB, '0x' + 'b'.repeat(40)], [ADMIN, '0x' + 'c'.repeat(40)]]) t.db.prepare('UPDATE members SET wallet=? WHERE id=?').run(w, id);
+    assert.equal((await t.post(ALICE, `${path}/enter`, { wallet: '0x' + 'd'.repeat(40) })).status, 303);
+    assert.equal((await t.post(ALICE, `${path}/enter`)).status, 303, 'joining twice keeps one entry');
+    assert.equal((await t.post(BOB, `${path}/enter`)).status, 303);
+    assert.equal((await t.post(ADMIN, `${path}/enter`)).status, 303);
     assert.equal(t.db.prepare('SELECT COUNT(*) n FROM raffle_entries').get().n, 3);
+    assert.deepEqual({ ...t.db.prepare('SELECT wallet, wallet_verified FROM raffle_entries WHERE member_id=?').get(ALICE) }, { wallet, wallet_verified: 1 }, 'the verified wallet is used, never the typed one');
     assert.equal((await t.post(ADMIN, `${path}/draw`)).status, 409, 'cannot draw while open');
     t.db.prepare('UPDATE members SET blocked=1 WHERE id=?').run(BOB);
     t.db.prepare('UPDATE raffles SET closes_at=?').run(new Date(Date.now() - 1000).toISOString());

@@ -57,3 +57,4 @@
 @keyframes three-shout{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @media(max-width:700px){.three-editorial.three-home h1{font-size:clamp(68px,18vw,120px);margin-top:26px;overflow-wrap:anywhere;hyphens:auto}.three-editorial.three-home h1::before{font-size:10px}}
 @media(prefers-reduced-motion:reduce){.three-editorial.three-home h1{animation:none}}
+[hidden]{display:none!important}main>form button+button{margin-left:8px}

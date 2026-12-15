@@ -8,18 +8,24 @@ import { needsRecheck, memberRow, overrides, applyDiscordCheck } from './lib/acc
 import * as projects from './routes/projects.mjs';
 import * as mints from './routes/mints.mjs';
 import * as raffles from './routes/raffles.mjs';
+import * as wallet from './routes/wallet.mjs';
+import * as points from './routes/points.mjs';
+import * as mine from './routes/mine.mjs';
+import { award, DEFAULT_SUBMISSION_POINTS } from './lib/points.mjs';
 
-const features = [projects, mints, raffles];
+// Order matters only for schema: wallet adds an index on members.wallet, added below.
+const features = [projects, mints, raffles, wallet, points, mine];
 
 const extraLinks = x => `X: ${link(x.x_url)} · Discord: ${link(x.discord_url)} · Website: ${link(x.website_url)} · Marketplace: ${link(x.marketplace_url)}`;
 const ruleChecks = x => `A: Source provided (identity unverified) · B: Identity: unverified · C: ${x.tasks?.trim() && x.deadline ? 'Tasks and deadline provided' : 'Tasks or deadline unverified'}`;
 const safeNext = x => typeof x === 'string' && /^\/[a-z0-9/_-]{0,150}$/i.test(x) && !x.startsWith('//') && !['/login', '/callback', '/logout'].includes(x) ? x : '/opportunities';
 const SESSION_DAYS = 7;
 
-export function createApp({ dbPath = 'radar.db', adminIds = [], secret, origin, clientId, clientSecret, guildId = '', memberRoleIds = [], fetcher = fetch, testMode = false }) {
+export function createApp({ dbPath = 'radar.db', adminIds = [], secret, origin, clientId, clientSecret, guildId = '', memberRoleIds = [], submissionPoints = DEFAULT_SUBMISSION_POINTS, fetcher = fetch, testMode = false }) {
   if (!secret || !origin) throw new Error('SESSION_SECRET and ORIGIN required');
   if (guildId && !snowflake(guildId)) throw new Error('DISCORD_GUILD_ID must be a Discord ID');
   if (!memberRoleIds.every(snowflake)) throw new Error('DISCORD_MEMBER_ROLE_IDS must be comma-separated Discord IDs');
+  if (!Number.isInteger(submissionPoints) || submissionPoints < 0) throw new Error('POINTS_PER_APPROVED_SUBMISSION must be a whole number from 0');
   const db = new DatabaseSync(dbPath); db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
   db.exec(`CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('member','admin')));
 CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, submitter TEXT NOT NULL, title TEXT NOT NULL, source TEXT NOT NULL, project TEXT NOT NULL, x_url TEXT NOT NULL DEFAULT '', deadline TEXT NOT NULL DEFAULT '', tasks TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -30,7 +36,7 @@ CREATE TABLE IF NOT EXISTS task_progress(member_id TEXT NOT NULL, opportunity_id
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
   // Additive migrations: existing databases keep their rows; whitelisted members become 'manual' members.
   const added = { submissions: { category: "TEXT NOT NULL DEFAULT ''", discord_url: "TEXT NOT NULL DEFAULT ''", website_url: "TEXT NOT NULL DEFAULT ''", marketplace_url: "TEXT NOT NULL DEFAULT ''" },
-    members: { source: "TEXT NOT NULL DEFAULT 'manual'", blocked: 'INTEGER NOT NULL DEFAULT 0', checked_at: "TEXT NOT NULL DEFAULT ''", username: "TEXT NOT NULL DEFAULT ''" } };
+    members: { source: "TEXT NOT NULL DEFAULT 'manual'", blocked: 'INTEGER NOT NULL DEFAULT 0', checked_at: "TEXT NOT NULL DEFAULT ''", username: "TEXT NOT NULL DEFAULT ''", roles: "TEXT NOT NULL DEFAULT '[]'", wallet: "TEXT NOT NULL DEFAULT ''", wallet_verified_at: "TEXT NOT NULL DEFAULT ''" } };
   for (const [table, columns] of Object.entries(added)) for (const [column, type] of Object.entries(columns)) if (!db.prepare(`PRAGMA table_info(${table})`).all().some(x => x.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   for (const feature of features) feature.schema(db);
   for (const id of adminIds) db.prepare("INSERT INTO members(id,role) VALUES(?,'admin') ON CONFLICT(id) DO UPDATE SET role='admin', blocked=0").run(id);
@@ -69,11 +75,13 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         if (!profile) return send(res, 502, view('Discord error', '<p>Profile request failed.</p>'));
         const existing = memberRow(db, profile.id);
         if (existing?.blocked) return send(res, 403, view('Access blocked', '<p>Your access was removed by an admin.</p>'));
-        let guildMember = null;
-        if (!overrides(existing)) {
-          if (!guildId) return send(res, 403, view('Access pending', `<p>Your Discord ID: ${escape(profile.id)}. Ask admin for whitelist access.</p>`));
+        // guildMember stays undefined when the server was not checked. Admins and manual members get in either way,
+        // but their roles are still read (when possible) so role-gated raffles work for them too.
+        let guildMember;
+        if (!overrides(existing) && !guildId) return send(res, 403, view('Access pending', `<p>Your Discord ID: ${escape(profile.id)}. Ask admin for whitelist access.</p>`));
+        if (guildId) {
           try { guildMember = await fetchGuildMember(accessToken, guildId, fetcher); }
-          catch (e) { console.error(e.message); return send(res, 502, view('Discord error', '<p>Could not check your server membership. Try again in a minute.</p>')); }
+          catch (e) { console.error(e.message); if (!overrides(existing)) return send(res, 502, view('Discord error', '<p>Could not check your server membership. Try again in a minute.</p>')); }
         }
         const outcome = applyDiscordCheck(db, { profile, row: existing, guildMember, memberRoleIds });
         if (outcome !== 'granted') return send(res, 403, view('Access pending', pending(profile.id)));
@@ -103,7 +111,6 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
       }
       const ctx = { req, res, url, path, post, data, user, admin, db, view, origin };
       for (const feature of features) if (await feature.handle(ctx)) return;
-      if (path === '/mine' && !post) return send(res, 200, view('My submissions', db.prepare('SELECT title,status,created_at FROM submissions WHERE submitter=? ORDER BY id DESC').all(user).map(x => `<article>${escape(x.title)} · ${escape(x.status)} · ${escape(x.created_at)}</article>`).join('') || '<p>No submissions yet.</p>'));
       if (path === '/submissions/new' && !post) return send(res, 200, view('Submit opportunity', form('/submissions', field('title', 'Title', 'text', true) + field('source', 'Official source URL', 'url', true) + field('project', 'Project', 'text', true) + '<label>Category<select name="category"><option>Airdrop</option><option>NFT</option><option>Testnet</option><option>Other</option></select></label>' + field('x_url', 'X account URL', 'url') + field('discord_url', 'Discord invite URL', 'url') + field('website_url', 'Website URL', 'url') + field('marketplace_url', 'Marketplace collection URL', 'url') + field('deadline', 'Deadline', 'date') + '<label>Tasks, one per line<textarea name="tasks"></textarea></label>', 'Submit for review')));
       if (path === '/submissions' && post) {
         if (!data.title?.trim() || data.title.length > 150 || !data.project?.trim() || data.project.length > 100 || !validUrl(data.source) || !['Airdrop','NFT','Testnet','Other'].includes(data.category || 'Other') || !onHost(data.x_url, ['x.com','twitter.com']) || !onHost(data.discord_url, ['discord.gg','discord.com']) || (data.website_url && !validUrl(data.website_url)) || !onHost(data.marketplace_url, ['opensea.io','magiceden.io','blur.io']) || !validDeadline(data.deadline) || (data.tasks || '').length > 3000) return send(res, 400, view('Invalid submission', '<p>Check title, project, URLs, tasks, and deadline.</p>'));
@@ -128,6 +135,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
             const projectId = db.prepare('SELECT id FROM projects WHERE name=?').get(x.project).id;
             db.prepare('INSERT INTO opportunities(submission_id,project_id) VALUES(?,?)').run(x.id, projectId);
             db.prepare('INSERT INTO evidence(project_id,source,note,author) VALUES(?,?,?,?)').run(projectId, x.source, data.reason, user);
+            if (submissionPoints > 0) award(db, { memberId: x.submitter, amount: submissionPoints, reason: `Approved opportunity: ${x.title}`.slice(0, 200), ref: `submission:${x.id}`, by: user });
           }
           db.prepare('INSERT INTO audit(actor,action,target) VALUES(?,?,?)').run(user, data.decision, `submission:${x.id}`);
           db.exec('COMMIT');
@@ -191,8 +199,8 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  const { SESSION_SECRET, ORIGIN, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_GUILD_ID, DISCORD_MEMBER_ROLE_IDS, ADMIN_DISCORD_IDS, DB_PATH, PORT } = process.env;
+  const { SESSION_SECRET, ORIGIN, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_GUILD_ID, DISCORD_MEMBER_ROLE_IDS, ADMIN_DISCORD_IDS, DB_PATH, PORT, POINTS_PER_APPROVED_SUBMISSION } = process.env;
   const list = x => (x || '').split(',').map(s => s.trim()).filter(Boolean);
-  const app = createApp({ dbPath: DB_PATH || 'radar.db', adminIds: list(ADMIN_DISCORD_IDS), secret: SESSION_SECRET, origin: ORIGIN, clientId: DISCORD_CLIENT_ID, clientSecret: DISCORD_CLIENT_SECRET, guildId: (DISCORD_GUILD_ID || '').trim(), memberRoleIds: list(DISCORD_MEMBER_ROLE_IDS) });
+  const app = createApp({ dbPath: DB_PATH || 'radar.db', adminIds: list(ADMIN_DISCORD_IDS), secret: SESSION_SECRET, origin: ORIGIN, clientId: DISCORD_CLIENT_ID, clientSecret: DISCORD_CLIENT_SECRET, guildId: (DISCORD_GUILD_ID || '').trim(), memberRoleIds: list(DISCORD_MEMBER_ROLE_IDS), submissionPoints: POINTS_PER_APPROVED_SUBMISSION ? Number(POINTS_PER_APPROVED_SUBMISSION) : DEFAULT_SUBMISSION_POINTS });
   app.listen(Number(PORT || 3000), '127.0.0.1', () => console.log(`ThreeLabs listening on 127.0.0.1:${PORT || 3000}`));
 }

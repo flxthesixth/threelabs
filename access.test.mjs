@@ -109,7 +109,12 @@ test('manual members and admins get in without a Discord role; blocks win over e
     t.app.db.prepare("INSERT INTO members(id,role,source) VALUES(?,'member','manual')").run(ALICE);
     t.discord.calls.length = 0;
     assert.equal((await t.login()).callback.status, 303);
-    assert.ok(!t.discord.calls.some(u => u.includes('/guilds/')), 'manual members skip the server check');
+    assert.deepEqual(JSON.parse(t.row(ALICE).roles), [], 'manual members get in without being in the server; their roles are still read');
+    t.discord.member = 'error';
+    assert.equal((await t.login()).callback.status, 303, 'a Discord outage does not lock out manual members');
+    t.discord.member = { roles: [OTHER_ROLE] };
+    assert.equal((await t.login()).callback.status, 303);
+    assert.deepEqual(JSON.parse(t.row(ALICE).roles), [OTHER_ROLE], 'roles are stored for role-gated raffles');
     assert.equal((await t.postAs(ADMIN, `/members/${ALICE}`, { role: 'block' })).status, 303);
     assert.equal((await t.as(ALICE, '/opportunities')).status, 403, 'block applies to an open session at once');
     t.discord.member = { roles: [ROLE] };

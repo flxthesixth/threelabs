@@ -3,10 +3,13 @@
 The members-only site for the threelabx community. Members log in with Discord and get:
 
 - **Mint schedule** (`/mints`): every mint phase (GTD, WL, FCFS, Public) with times in WITA, price, supply, chain and link, plus an "Add to calendar" file.
-- **Raffles** (`/raffles`): join with one click (optionally with an EVM wallet). Winners are drawn from a seed whose SHA-256 hash is shown from the start and revealed after the draw; anyone can check a result with `node verify-raffle.mjs raffle-N.json`.
+- **Raffles** (`/raffles`): join with one click. A raffle can ask for a verified wallet, a minimum number of points and/or a Discord role. Winners are drawn from a seed whose SHA-256 hash is shown from the start and revealed after the draw; anyone can check a result with `node verify-raffle.mjs raffle-N.json`.
 - **Project info and updates** (`/projects`, `/updates`): description, chain and links per project, an update feed posted by admins, upcoming mints, and the admin review history.
 - **Discord reminders**: posts 24 hours and 1 hour before each mint and raffle close, and when a raffle is drawn.
 - **Opportunities**: members submit airdrop, NFT and testnet links; admins review them before they appear.
+- **Wallet verification** (`/wallet`): members prove they own an EVM wallet by signing a message. Raffles that need a wallet use this verified wallet, never a typed address.
+- **Mine** (`/mine`): the member's verified wallet, points and their history, raffle entries and results, wins, the next mints, and their submissions.
+- **Points** (`/points`, admins): members get points when an opportunity they submitted is approved; admins can add or take away points with a reason.
 
 Admins add mints, raffles, projects and updates from the same pages, and manage access on `/members`.
 
@@ -23,12 +26,29 @@ Members log in with Discord. With `DISCORD_GUILD_ID` set, login also asks Discor
 
 To copy the IDs, turn on Developer Mode in Discord (User Settings > Advanced), then right-click the server name > Copy Server ID, and right-click the role in Server Settings > Roles > Copy Role ID. The OAuth redirect URI stays `ORIGIN/callback`.
 
+## Wallet verification
+
+On `/wallet` a member enters or connects a wallet and gets a short message to sign (the standard "Sign-In with Ethereum" text, EIP-4361, signed with `personal_sign`). Signing is free and sends no transaction. The server checks the signature against a one-time nonce that expires after 10 minutes, then stores the wallet on the member (`members.wallet`, EIP-55 checksum form).
+
+- The page has a **Connect browser wallet** / **Sign with browser wallet** button for MetaMask, Rabby, OKX and other injected wallets. On a phone, open the site in the wallet app's own browser. Without a browser wallet, a signature made elsewhere can be pasted in.
+- One wallet per member, and a wallet can belong to only one member. Verifying a new wallet moves the member's entries in open wallet raffles to it; removing the wallet takes them out of those raffles.
+- The wallet page is the only page that loads a script, and only the site's own `/wallet.js` (its Content-Security-Policy adds `script-src 'self'`).
+- Later, access or raffles can be tied to holding a threelabx genesis NFT by reading `verifiedWallet(db, memberId)` from `lib/wallet.mjs`; that check is not built yet.
+- Raffle entries made before this change keep their typed wallet; the winners CSV has a `wallet_verified` column to tell them apart.
+
+## Points and raffle requirements
+
+Every points change is a row in the `points` table with a reason, so totals can be explained. An approved submission gives its submitter 10 points (once per submission); set `POINTS_PER_APPROVED_SUBMISSION` to change that, or `0` to turn it off. Admins add or take away points for anything else on `/points`.
+
+When creating a raffle, admins can set a minimum number of points and a required Discord role (role ID, plus an optional name to show members). Both are checked when a member joins and again at the draw; entrants who no longer meet them are skipped, and the verification file lists only the entrants who were drawn from. Roles are read from Discord at each login (and at the daily re-check for members who got in by role), including for admins and manual members when `DISCORD_GUILD_ID` is set, so a member who just got a role should log out and back in.
+
 ## Run locally
 
-Requires Node.js 22+ for built-in SQLite. Set `SESSION_SECRET`, `ORIGIN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `ADMIN_DISCORD_IDS` in your environment, plus `DISCORD_GUILD_ID` and `DISCORD_MEMBER_ROLE_IDS` (comma-separated) for automatic access. Set `DB_PATH` and `PORT` to override their defaults. Register `ORIGIN/callback` as a Discord OAuth redirect URI and serve the app behind HTTPS. Never commit environment values or the SQLite database. Existing databases are upgraded in place on start: whitelisted members are kept as manual members.
+Requires Node.js 22+ for built-in SQLite. Run `npm ci` once to install the two signature libraries (`@noble/curves` and `@noble/hashes`, pinned in `package-lock.json`). Set `SESSION_SECRET`, `ORIGIN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `ADMIN_DISCORD_IDS` in your environment, plus `DISCORD_GUILD_ID` and `DISCORD_MEMBER_ROLE_IDS` (comma-separated) for automatic access. Set `DB_PATH` and `PORT` to override their defaults. Register `ORIGIN/callback` as a Discord OAuth redirect URI and serve the app behind HTTPS. Never commit environment values or the SQLite database. Existing databases are upgraded in place on start: whitelisted members are kept as manual members.
 
 ```sh
-node --test test.mjs reminders.test.mjs access.test.mjs features.test.mjs
+npm ci
+npm test
 node app.mjs
 ```
 
