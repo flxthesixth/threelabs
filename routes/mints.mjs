@@ -1,0 +1,83 @@
+import { escape, validUrl, form, input, textarea, select, paragraphs, externalLink, send, sendFile, redirect } from '../lib/http.mjs';
+import { audit, projectId } from '../lib/db.mjs';
+import { parseWita, toWitaInput, formatWita } from '../lib/time.mjs';
+import { icsEvent } from '../lib/ics.mjs';
+
+export const PHASES = ['GTD', 'WL', 'FCFS', 'Public', 'Other'];
+
+export function schema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS mints(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id), phase TEXT NOT NULL, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL DEFAULT '', price TEXT NOT NULL DEFAULT '', supply TEXT NOT NULL DEFAULT '', chain TEXT NOT NULL DEFAULT '', mint_url TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'scheduled' CHECK(status IN ('scheduled','cancelled')), created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS mints_starts ON mints(starts_at);`);
+}
+
+const SELECT = 'SELECT m.*, p.name project, p.chain project_chain FROM mints m JOIN projects p ON p.id=m.project_id';
+// A mint stays on the schedule until it ends; one without an end time stays for 24 hours after it starts.
+const ACTIVE = "(m.ends_at >= ? OR (m.ends_at = '' AND m.starts_at >= ?))";
+const dayBefore = now => new Date(Date.parse(now) - 86400000).toISOString();
+export const upcomingMints = (db, limit = 5, now = new Date().toISOString()) => db.prepare(`${SELECT} WHERE m.status='scheduled' AND ${ACTIVE} ORDER BY m.starts_at LIMIT ?`).all(now, dayBefore(now), limit);
+
+function state(x, now = new Date().toISOString()) {
+  if (x.status === 'cancelled') return 'Cancelled';
+  if (x.starts_at > now) return 'Upcoming';
+  if (x.ends_at) return now < x.ends_at ? 'Live now' : 'Ended';
+  return 'Started';
+}
+
+export const mintCard = x => `<article><h2><a href="/mints/${x.id}">${escape(x.project)} · ${escape(x.phase)}</a></h2><p>${state(x)} · ${formatWita(x.starts_at)}${x.ends_at ? ` until ${formatWita(x.ends_at)}` : ''}${x.price ? ` · Price ${escape(x.price)}` : ''}${x.supply ? ` · Supply ${escape(x.supply)}` : ''}${x.chain || x.project_chain ? ` · ${escape(x.chain || x.project_chain)}` : ''}</p></article>`;
+
+const mintFields = (x = {}) => input('project', 'Project', { required: true, value: x.project }) + select('phase', 'Phase', PHASES, x.phase || 'WL') + input('starts', 'Starts (WITA)', { type: 'datetime-local', required: true, value: toWitaInput(x.starts_at) }) + input('ends', 'Ends (WITA, optional)', { type: 'datetime-local', value: toWitaInput(x.ends_at) }) + input('price', 'Price', { value: x.price, hint: 'e.g. 0.01 ETH or Free' }) + input('supply', 'Supply', { value: x.supply }) + input('chain', 'Chain', { value: x.chain }) + input('mint_url', 'Mint page URL', { type: 'url', value: x.mint_url }) + textarea('notes', 'Notes', x.notes);
+
+function parseMint(d) {
+  const starts = parseWita(d.starts), ends = d.ends ? parseWita(d.ends) : '';
+  const project = (d.project || '').trim();
+  const short = k => (d[k] || '').trim().length <= 40;
+  if (!project || project.length > 100 || !PHASES.includes(d.phase) || !starts || ends === null || (ends && ends <= starts) || !short('price') || !short('supply') || !short('chain') || (d.mint_url && !validUrl(d.mint_url)) || (d.notes || '').length > 2000) return null;
+  return { project, phase: d.phase, starts, ends, price: (d.price || '').trim(), supply: (d.supply || '').trim(), chain: (d.chain || '').trim(), mint_url: d.mint_url || '', notes: d.notes || '' };
+}
+
+export async function handle({ res, url, path, post, data, user, admin, db, view, origin }) {
+  if (path === '/mints' && !post) {
+    const past = url.searchParams.get('past') === '1', now = new Date().toISOString();
+    const rows = past ? db.prepare(`${SELECT} WHERE m.status='cancelled' OR NOT ${ACTIVE} ORDER BY m.starts_at DESC LIMIT 100`).all(now, dayBefore(now)) : upcomingMints(db, 200, now);
+    const toggle = past ? '<p><a href="/mints">Show upcoming mints</a></p>' : '<p>All times are WITA (UTC+8). <a href="/mints?past=1">Show past mints</a></p>';
+    const add = admin && !past ? '<h2>Add mint</h2>' + form('/mints', mintFields(), 'Add mint') : '';
+    send(res, 200, view(past ? 'Past mints' : 'Mint schedule', toggle + (rows.map(mintCard).join('') || '<p>No mints scheduled.</p>') + add)); return true;
+  }
+  if (path === '/mints' && post) {
+    if (!admin) return send(res, 403, view('Forbidden', '')), true;
+    const x = parseMint(data); if (!x) return send(res, 400, view('Invalid mint', '<p>Check the project, phase, times (end after start), and URL.</p>')), true;
+    const created = db.prepare('INSERT INTO mints(project_id,phase,starts_at,ends_at,price,supply,chain,mint_url,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)').run(projectId(db, x.project), x.phase, x.starts, x.ends, x.price, x.supply, x.chain, x.mint_url, x.notes, user);
+    audit(db, user, 'mint_create', `mint:${created.lastInsertRowid}`);
+    redirect(res, `/mints/${created.lastInsertRowid}`); return true;
+  }
+  let m = path.match(/^\/mints\/(\d+)\.ics$/);
+  if (m && !post) {
+    const x = db.prepare(`${SELECT} WHERE m.id=?`).get(Number(m[1])); if (!x || x.status === 'cancelled') return send(res, 404, view('Not found', '')), true;
+    sendFile(res, { type: 'text/calendar', filename: `mint-${x.id}.ics`, body: icsEvent({ uid: `mint-${x.id}@${new URL(origin).hostname}`, start: x.starts_at, end: x.ends_at, title: `${x.project} ${x.phase} mint`, description: [x.price && `Price: ${x.price}`, x.supply && `Supply: ${x.supply}`, x.notes].filter(Boolean).join('\n'), url: `${origin}/mints/${x.id}` }) });
+    return true;
+  }
+  m = path.match(/^\/mints\/(\d+)$/);
+  if (m && !post) {
+    const x = db.prepare(`${SELECT} WHERE m.id=?`).get(Number(m[1])); if (!x) return send(res, 404, view('Not found', '')), true;
+    const adminForms = admin ? '<h2>Edit</h2>' + form(`/mints/${x.id}`, mintFields(x), 'Save mint') + (x.status === 'cancelled' ? '' : form(`/mints/${x.id}/cancel`, '', 'Cancel this mint')) : '';
+    send(res, 200, view(`${x.project} · ${x.phase}`, `<p>${state(x)} · ${formatWita(x.starts_at)}${x.ends_at ? ` until ${formatWita(x.ends_at)}` : ''}</p><p>${[x.price && `Price: ${escape(x.price)}`, x.supply && `Supply: ${escape(x.supply)}`, (x.chain || x.project_chain) && `Chain: ${escape(x.chain || x.project_chain)}`].filter(Boolean).join(' · ')}</p>${paragraphs(x.notes)}<p><a href="/projects/${x.project_id}">About ${escape(x.project)}</a>${x.mint_url ? ` · ${externalLink(x.mint_url, 'Mint page')}` : ''}${x.status === 'cancelled' ? '' : ` · <a href="/mints/${x.id}.ics">Add to calendar</a>`}</p><p><small>Always check the mint link against the project's official accounts before connecting a wallet.</small></p>${adminForms}`));
+    return true;
+  }
+  if (m && post) {
+    if (!admin) return send(res, 403, view('Forbidden', '')), true;
+    const id = Number(m[1]); if (!db.prepare('SELECT 1 FROM mints WHERE id=?').get(id)) return send(res, 404, view('Not found', '')), true;
+    const x = parseMint(data); if (!x) return send(res, 400, view('Invalid mint', '<p>Check the project, phase, times (end after start), and URL.</p>')), true;
+    db.prepare("UPDATE mints SET project_id=?,phase=?,starts_at=?,ends_at=?,price=?,supply=?,chain=?,mint_url=?,notes=?,status='scheduled' WHERE id=?").run(projectId(db, x.project), x.phase, x.starts, x.ends, x.price, x.supply, x.chain, x.mint_url, x.notes, id);
+    audit(db, user, 'mint_update', `mint:${id}`);
+    redirect(res, `/mints/${id}`); return true;
+  }
+  m = path.match(/^\/mints\/(\d+)\/cancel$/);
+  if (m && post) {
+    if (!admin) return send(res, 403, view('Forbidden', '')), true;
+    const id = Number(m[1]); if (!db.prepare('SELECT 1 FROM mints WHERE id=?').get(id)) return send(res, 404, view('Not found', '')), true;
+    db.prepare("UPDATE mints SET status='cancelled' WHERE id=?").run(id);
+    audit(db, user, 'mint_cancel', `mint:${id}`);
+    redirect(res, `/mints/${id}`); return true;
+  }
+  return false;
+}

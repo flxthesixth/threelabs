@@ -5,6 +5,11 @@ import { escape, validUrl, validDeadline, onHost, link, field, form, redirect, s
 import { verify, pack, cookie } from './lib/session.mjs';
 import { authorizeUrl, exchangeCode, fetchProfile, fetchGuildMember, snowflake } from './lib/discord.mjs';
 import { needsRecheck, memberRow, overrides, applyDiscordCheck } from './lib/access.mjs';
+import * as projects from './routes/projects.mjs';
+import * as mints from './routes/mints.mjs';
+import * as raffles from './routes/raffles.mjs';
+
+const features = [projects, mints, raffles];
 
 const extraLinks = x => `X: ${link(x.x_url)} · Discord: ${link(x.discord_url)} · Website: ${link(x.website_url)} · Marketplace: ${link(x.marketplace_url)}`;
 const ruleChecks = x => `A: Source provided (identity unverified) · B: Identity: unverified · C: ${x.tasks?.trim() && x.deadline ? 'Tasks and deadline provided' : 'Tasks or deadline unverified'}`;
@@ -27,6 +32,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
   const added = { submissions: { category: "TEXT NOT NULL DEFAULT ''", discord_url: "TEXT NOT NULL DEFAULT ''", website_url: "TEXT NOT NULL DEFAULT ''", marketplace_url: "TEXT NOT NULL DEFAULT ''" },
     members: { source: "TEXT NOT NULL DEFAULT 'manual'", blocked: 'INTEGER NOT NULL DEFAULT 0', checked_at: "TEXT NOT NULL DEFAULT ''", username: "TEXT NOT NULL DEFAULT ''" } };
   for (const [table, columns] of Object.entries(added)) for (const [column, type] of Object.entries(columns)) if (!db.prepare(`PRAGMA table_info(${table})`).all().some(x => x.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  for (const feature of features) feature.schema(db);
   for (const id of adminIds) db.prepare("INSERT INTO members(id,role) VALUES(?,'admin') ON CONFLICT(id) DO UPDATE SET role='admin', blocked=0").run(id);
   const base = new URL(origin), secure = base.protocol === 'https:';
   const clearState = cookie('radar_state', '', { maxAge: 0, secure });
@@ -78,7 +84,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         if (req.headers.origin !== origin && !testMode) return send(res, 403, view('Forbidden', '<p>Invalid origin.</p>'));
         res.setHeader('set-cookie', cookie('radar_session', '', { maxAge: 0, secure })); return redirect(res, '/');
       }
-      if (path === '/') return send(res, 200, view('ThreeLabs', active ? '<p>Curated opportunities and auditable project history.</p><p><a href="/opportunities">Open opportunities</a></p>' : '<p>Members only. Log in with the Discord account you use in the threelabx server.</p><p><a href="/login">Login with Discord</a></p>'));
+      if (path === '/' && !active) return send(res, 200, view('ThreeLabs', '<p>Members only. Log in with the Discord account you use in the threelabx server.</p><p><a href="/login">Login with Discord</a></p>'));
       if (!user) return send(res, 401, view('Login required', '<a href="/login">Login with Discord</a>'));
       if (row?.blocked) return send(res, 403, view('Access blocked', '<p>Your access was removed by an admin.</p>'));
       if (!member) return send(res, 403, view('Access pending', pending(user)));
@@ -91,6 +97,12 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 15000) return send(res, 413, view('Too large', '')); }
         data = Object.fromEntries(new URLSearchParams(body));
       }
+      if (path === '/' && !post) {
+        const nextMints = mints.upcomingMints(db, 5), open = raffles.openRaffles(db).slice(0, 5), news = projects.latestUpdates(db, 5);
+        return send(res, 200, view('ThreeLabs', `<h2>Next mints</h2>${nextMints.map(mints.mintCard).join('') || '<p>No mints scheduled.</p>'}<p><a href="/mints">Full mint schedule</a></p><h2>Raffles</h2>${open.map(raffles.raffleCard).join('') || '<p>No open raffles right now.</p>'}<p><a href="/raffles">All raffles</a></p><h2>Latest updates</h2>${news.map(u => projects.updateCard(u)).join('') || '<p>No updates yet.</p>'}<p><a href="/updates">All updates</a></p>`));
+      }
+      const ctx = { req, res, url, path, post, data, user, admin, db, view, origin };
+      for (const feature of features) if (await feature.handle(ctx)) return;
       if (path === '/mine' && !post) return send(res, 200, view('My submissions', db.prepare('SELECT title,status,created_at FROM submissions WHERE submitter=? ORDER BY id DESC').all(user).map(x => `<article>${escape(x.title)} · ${escape(x.status)} · ${escape(x.created_at)}</article>`).join('') || '<p>No submissions yet.</p>'));
       if (path === '/submissions/new' && !post) return send(res, 200, view('Submit opportunity', form('/submissions', field('title', 'Title', 'text', true) + field('source', 'Official source URL', 'url', true) + field('project', 'Project', 'text', true) + '<label>Category<select name="category"><option>Airdrop</option><option>NFT</option><option>Testnet</option><option>Other</option></select></label>' + field('x_url', 'X account URL', 'url') + field('discord_url', 'Discord invite URL', 'url') + field('website_url', 'Website URL', 'url') + field('marketplace_url', 'Marketplace collection URL', 'url') + field('deadline', 'Deadline', 'date') + '<label>Tasks, one per line<textarea name="tasks"></textarea></label>', 'Submit for review')));
       if (path === '/submissions' && post) {
@@ -141,29 +153,6 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         if (!x || !['todo','done'].includes(data.status) || !x.tasks.split('\n').map(t => t.trim()).filter(Boolean)[Number(m[2])]) return send(res, 400, view('Invalid task', ''));
         db.prepare('INSERT INTO task_progress(member_id,opportunity_id,task_number,status) VALUES(?,?,?,?) ON CONFLICT(member_id,opportunity_id,task_number) DO UPDATE SET status=excluded.status').run(user, Number(m[1]), Number(m[2]), data.status);
         return redirect(res, `/opportunities/${m[1]}`);
-      }
-      if (path === '/projects') {
-        const params = new URL(req.url, base).searchParams, q = (params.get('q') || '').slice(0, 100), status = params.get('status') || '';
-        const rows = db.prepare(`SELECT * FROM projects WHERE (name LIKE ? OR x_url LIKE ?) AND (?='' OR status=?) ORDER BY name`).all(`%${q}%`, `%${q}%`, status, status);
-        return send(res, 200, view('Project history', '<form method="get" action="/projects"><label>Project / X account<input name="q" value="' + escape(q) + '"></label><label>Status<select name="status"><option value="">All</option><option>needs review</option><option>verified</option><option>high risk</option></select></label><button>Filter</button></form>' + (rows.map(x => `<article><a href="/projects/${x.id}">${escape(x.name)}</a> · ${escape(x.status)} · ${link(x.x_url)}</article>`).join('') || '<p>No matching projects.</p>')));
-      }
-      m = path.match(/^\/projects\/(\d+)$/);
-      if (m && !post) {
-        const x = db.prepare('SELECT * FROM projects WHERE id=?').get(Number(m[1])); if (!x) return send(res, 404, view('Not found', ''));
-        const evidence = db.prepare('SELECT * FROM evidence WHERE project_id=? ORDER BY id DESC').all(x.id);
-        return send(res, 200, view(x.name, `<p>Status: ${escape(x.status)} · Checked: ${escape(x.checked_at)} · ${link(x.x_url)}</p><p>${escape(x.notes)}</p><h2>Evidence history</h2>${evidence.map(e => `<article>${escape(e.checked_at)} · ${escape(e.note)} · ${link(e.source)}</article>`).join('')}${admin ? form(`/projects/${x.id}`, '<label>Status<select name="status"><option>needs review</option><option>verified</option><option>high risk</option></select></label>' + field('source', 'Evidence URL', 'url', true) + field('note', 'Reason', 'text', true) + field('x_url', 'X account URL', 'url'), 'Record review') : ''}`));
-      }
-      if (m && post) {
-        if (!admin) return send(res, 403, view('Forbidden', ''));
-        const x = db.prepare('SELECT id FROM projects WHERE id=?').get(Number(m[1])); if (!x) return send(res, 404, view('Not found', ''));
-        if (!['needs review','verified','high risk'].includes(data.status) || !validUrl(data.source) || !data.note?.trim() || data.note.length > 500 || (data.x_url && !validUrl(data.x_url))) return send(res, 400, view('Invalid review', ''));
-        db.exec('BEGIN IMMEDIATE'); try {
-          db.prepare(`UPDATE projects SET status=?,notes=?,checked_at=CURRENT_TIMESTAMP,x_url=CASE WHEN ?='' THEN x_url ELSE ? END WHERE id=?`).run(data.status,data.note,data.x_url || '',data.x_url || '',x.id);
-          db.prepare('INSERT INTO evidence(project_id,source,note,author) VALUES(?,?,?,?)').run(x.id,data.source,data.note,user);
-          db.prepare('INSERT INTO audit(actor,action,target) VALUES(?,?,?)').run(user,'project_review',`project:${x.id}`);
-          db.exec('COMMIT');
-        } catch (e) { db.exec('ROLLBACK'); throw e; }
-        return redirect(res, `/projects/${x.id}`);
       }
       if (path === '/members/add' && post) {
         if (!admin) return send(res, 403, view('Forbidden', ''));
