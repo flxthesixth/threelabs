@@ -111,6 +111,8 @@ article.note .meta{margin-bottom:10px}
 /* Forms sit on a white panel; one button style, dark slate, with a quieter secondary. */
 main form{margin:16px 0;padding:22px;background:var(--surface);border:1px solid var(--line);border-radius:12px;max-width:640px}
 article form,.panel form,.actions form{margin:12px 0 0;padding:0;background:none;border:0;border-radius:0}
+main form.follow{margin:16px 0 4px;padding:0;background:none;border:0;border-radius:0}
+main form.follow+.fine{margin-top:4px}
 label{display:block;margin:0 0 16px;font-size:15px;font-weight:600}
 label small{font-weight:400}
 input,textarea,select{display:block;width:100%;min-height:44px;margin:6px 0 0;padding:10px 12px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface);color:var(--ink);font:inherit;font-weight:400}

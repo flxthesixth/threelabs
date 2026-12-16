@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { formatWita } from './lib/time.mjs';
+import { schema as watchlistSchema } from './lib/watchlist.mjs';
 
 const WEBHOOK = /^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[\w-]+$/;
 
@@ -36,8 +37,8 @@ const until = ms => ms < 90 * 60 * 1000 ? `${Math.max(1, Math.round(ms / 60000))
 export function dueEvents(db, now = new Date(), origin = '') {
   const nowIso = now.toISOString(), horizon = new Date(now.getTime() + SLOTS.at(-1).ms).toISOString();
   const events = [];
-  if (hasTable(db, 'mints')) for (const m of db.prepare("SELECT m.id, m.phase, m.starts_at, m.price, p.name project FROM mints m JOIN projects p ON p.id=m.project_id WHERE m.status='scheduled' AND m.starts_at > ? AND m.starts_at <= ? ORDER BY m.starts_at").all(nowIso, horizon)) {
-    events.push({ kind: 'mint', id: m.id, at: m.starts_at, text: left => `Mint reminder: ${m.project} ${m.phase} starts in ${left}, ${formatWita(m.starts_at)}${m.price ? `, price ${m.price}` : ''}.\n${origin}/mints/${m.id}` });
+  if (hasTable(db, 'mints')) for (const m of db.prepare("SELECT m.id, m.project_id, m.phase, m.starts_at, m.price, p.name project FROM mints m JOIN projects p ON p.id=m.project_id WHERE m.status='scheduled' AND m.starts_at > ? AND m.starts_at <= ? ORDER BY m.starts_at").all(nowIso, horizon)) {
+    events.push({ kind: 'mint', id: m.id, projectId: m.project_id, project: m.project, at: m.starts_at, text: left => `Mint reminder: ${m.project} ${m.phase} starts in ${left}, ${formatWita(m.starts_at)}${m.price ? `, price ${m.price}` : ''}.\n${origin}/mints/${m.id}` });
   }
   if (hasTable(db, 'raffles')) for (const r of db.prepare("SELECT id, title, prize, closes_at FROM raffles WHERE status='open' AND opens_at <= ? AND closes_at > ? AND closes_at <= ? ORDER BY closes_at").all(nowIso, nowIso, horizon)) {
     events.push({ kind: 'raffle_close', id: r.id, at: r.closes_at, text: left => `Raffle closing in ${left}: ${r.title} (prize: ${r.prize}). Join before ${formatWita(r.closes_at)}.\n${origin}/raffles/${r.id}` });
@@ -67,27 +68,98 @@ export async function sendEventReminders(db, { webhook, origin, roleId = '', now
   return outbox.length;
 }
 
-export async function runReminders(db, { webhook, origin, roleId, now = new Date(), fetcher = fetch }) {
-  const deadlines = await sendReminders(db, webhook, now.toISOString().slice(0, 10), fetcher);
-  const events = await sendEventReminders(db, { webhook, origin, roleId, now, fetcher });
-  return { deadlines, events };
+// --- Watchlist: a direct message to each member who follows the project, 24 hours and 1 hour before its mints. ---
+// Sent by the site's own Discord bot (DISCORD_BOT_TOKEN). The bot needs no permissions and no privileged intents,
+// but it must be in the threelabx server, and Discord only delivers to members who share a server with the bot and
+// allow direct messages from server members. A refused DM is logged as 'refused' and not retried for that reminder.
+const API = 'https://discord.com/api/v10';
+export const validBotToken = x => /^[\w.-]{20,200}$/.test(String(x ?? ''));
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+export async function sendWatchlistDms(db, { botToken, origin, now = new Date(), fetcher = fetch, sleep = pause, gapMs = 300 }) {
+  if (!validBotToken(botToken)) throw new Error('DISCORD_BOT_TOKEN is not a Discord bot token');
+  watchlistSchema(db);
+  const headers = { authorization: `Bot ${botToken}`, 'content-type': 'application/json' };
+  // One Discord call, retried once after a rate limit. Returns the response.
+  const call = async (path, body) => {
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetcher(`${API}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+      if (response.status !== 429 || attempt === 1) return response;
+      const info = await response.json().catch(() => ({}));
+      await sleep(Math.min(30, Number(info.retry_after) || 5) * 1000);
+    }
+  };
+  const channelFor = async memberId => {
+    const cached = db.prepare('SELECT channel_id FROM dm_channels WHERE member_id=?').get(memberId)?.channel_id;
+    if (cached) return cached;
+    const response = await call('/users/@me/channels', { recipient_id: memberId });
+    if (response.status === 401) throw new Error('Discord refused DISCORD_BOT_TOKEN (HTTP 401)');
+    if (!response.ok) return null;
+    const channel = await response.json();
+    if (!/^\d{15,25}$/.test(String(channel?.id ?? ''))) return null;
+    db.prepare('INSERT OR REPLACE INTO dm_channels(member_id,channel_id) VALUES(?,?)').run(memberId, channel.id);
+    return channel.id;
+  };
+  const logged = (memberId, e) => db.prepare('SELECT 1 FROM dm_log WHERE member_id=? AND mint_id=? AND at=? AND slot=?').get(memberId, e.id, e.at, e.due[0]);
+  const log = (memberId, e, status) => { for (const slot of e.due) db.prepare('INSERT OR IGNORE INTO dm_log(member_id,mint_id,at,slot,status,sent_at) VALUES(?,?,?,?,?,?)').run(memberId, e.id, e.at, slot, status, now.toISOString()); };
+  let sent = 0, first = true;
+  for (const e of dueEvents(db, now, origin).filter(x => x.kind === 'mint')) {
+    const followers = db.prepare('SELECT w.member_id FROM watchlist w JOIN members m ON m.id=w.member_id AND m.blocked=0 WHERE w.project_id=? ORDER BY w.member_id').all(e.projectId).map(x => x.member_id);
+    const content = `${e.text(e.left)}\nYou get this because you follow ${e.project} on ThreeLabs. Unfollow: ${origin}/watchlist`.slice(0, 1900);
+    for (const memberId of followers) {
+      if (logged(memberId, e)) continue;
+      if (!first) await sleep(gapMs);
+      first = false;
+      let channel = await channelFor(memberId);
+      let response = channel && await call(`/channels/${channel}/messages`, { content, allowed_mentions: { parse: [] } });
+      if (response?.status === 404) {
+        // A cached channel that no longer works: open a fresh one once.
+        db.prepare('DELETE FROM dm_channels WHERE member_id=?').run(memberId);
+        channel = await channelFor(memberId);
+        response = channel && await call(`/channels/${channel}/messages`, { content, allowed_mentions: { parse: [] } });
+      }
+      if (response?.status === 401) throw new Error('Discord refused DISCORD_BOT_TOKEN (HTTP 401)');
+      if (response?.status === 429) return sent; // still rate limited: the next run carries on
+      if (response?.ok) { log(memberId, e, 'sent'); sent++; }
+      else if (!response || response.status === 403 || response.status === 400) log(memberId, e, 'refused');
+      else throw new Error(`Discord DM failed: HTTP ${response.status}`);
+    }
+  }
+  return sent;
+}
+
+// Posts to the channel webhook when DISCORD_WEBHOOK_URL is set, and sends watchlist DMs when DISCORD_BOT_TOKEN is set.
+export async function runReminders(db, { webhook = '', botToken = '', origin, roleId, now = new Date(), fetcher = fetch, sleep }) {
+  if (!webhook && !botToken) throw new Error('Set DISCORD_WEBHOOK_URL, DISCORD_BOT_TOKEN, or both');
+  const result = { deadlines: 0, events: 0, dms: 0 };
+  if (webhook) {
+    result.deadlines = await sendReminders(db, webhook, now.toISOString().slice(0, 10), fetcher);
+    result.events = await sendEventReminders(db, { webhook, origin, roleId, now, fetcher });
+  }
+  if (botToken) result.dms = await sendWatchlistDms(db, { botToken, origin, now, fetcher, sleep });
+  return result;
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  const { DB_PATH = 'radar.db', DISCORD_WEBHOOK_URL, ORIGIN, DISCORD_REMINDER_ROLE_ID = '', REMINDERS_DRY_RUN } = process.env;
+  const { DB_PATH = 'radar.db', DISCORD_WEBHOOK_URL = '', DISCORD_BOT_TOKEN = '', ORIGIN, DISCORD_REMINDER_ROLE_ID = '', REMINDERS_DRY_RUN } = process.env;
   if (!ORIGIN) throw new Error('ORIGIN required for links in reminders');
   const db = new DatabaseSync(DB_PATH);
   const dryRun = REMINDERS_DRY_RUN === '1';
   try {
     if (dryRun) {
       // Prints what would be posted and changes nothing: no Discord call, and the sent-log is rolled back.
-      const printer = async (_url, options) => { console.log('--- would post ---\n' + JSON.parse(options.body).content); return { ok: true }; };
+      const reply = body => ({ ok: true, status: 200, json: async () => body });
+      const printer = async (url, options) => {
+        const body = JSON.parse(options.body);
+        if (String(url).endsWith('/users/@me/channels')) return reply({ id: `9${body.recipient_id}`.slice(0, 25) });
+        console.log(`--- would ${String(url).includes('/channels/') ? 'DM a follower' : 'post'} ---\n` + body.content); return reply({});
+      };
       db.exec('BEGIN');
-      try { const sent = await runReminders(db, { webhook: 'https://discord.com/api/webhooks/0/dry-run', origin: ORIGIN, roleId: DISCORD_REMINDER_ROLE_ID.trim(), fetcher: printer }); console.log(`Dry run: ${sent.deadlines + sent.events} posts`); }
+      try { const sent = await runReminders(db, { webhook: 'https://discord.com/api/webhooks/0/dry-run', botToken: DISCORD_BOT_TOKEN.trim() ? 'dry-run-token-not-a-real-one' : '', origin: ORIGIN, roleId: DISCORD_REMINDER_ROLE_ID.trim(), fetcher: printer, sleep: async () => {} }); console.log(`Dry run: ${sent.deadlines + sent.events} posts, ${sent.dms} DMs`); }
       finally { db.exec('ROLLBACK'); }
     } else {
-      const sent = await runReminders(db, { webhook: DISCORD_WEBHOOK_URL, origin: ORIGIN, roleId: DISCORD_REMINDER_ROLE_ID.trim() });
-      console.log(`Sent ${sent.deadlines} deadline and ${sent.events} mint/raffle reminders`);
+      const sent = await runReminders(db, { webhook: DISCORD_WEBHOOK_URL.trim(), botToken: DISCORD_BOT_TOKEN.trim(), origin: ORIGIN, roleId: DISCORD_REMINDER_ROLE_ID.trim() });
+      console.log(`Sent ${sent.deadlines} deadline and ${sent.events} mint/raffle reminders, and ${sent.dms} watchlist DMs`);
     }
   } finally { db.close(); }
 }

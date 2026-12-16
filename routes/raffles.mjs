@@ -38,6 +38,14 @@ const eligibleEntrants = (db, r) => db.prepare("SELECT e.member_id FROM raffle_e
 const winnersOf = (db, id) => db.prepare('SELECT w.rank, w.member_id, m.username, e.wallet, e.wallet_verified FROM raffle_winners w LEFT JOIN members m ON m.id=w.member_id LEFT JOIN raffle_entries e ON e.raffle_id=w.raffle_id AND e.member_id=w.member_id WHERE w.raffle_id=? ORDER BY w.rank').all(id);
 const who = w => escape(w.username || `Discord ID ${w.member_id}`);
 
+// Admin downloads after a draw: the full winners list, and a wallets-only list to hand to the project team
+// (no Discord IDs or names in it).
+function exportLinks(db, r) {
+  const winners = winnersOf(db, r.id), withWallet = winners.filter(w => w.wallet), unverified = withWallet.filter(w => !w.wallet_verified).length;
+  const note = `${withWallet.length} of ${winners.length} winners have a wallet${unverified ? `, ${unverified} of them typed in before wallet verification` : ''}.`;
+  return `<div class="actions"><a class="button secondary" href="/raffles/${r.id}/winners.csv">Winners list (CSV)</a><a class="button secondary" href="/raffles/${r.id}/wallets.csv">Winner wallets only (CSV)</a></div><p class="fine">${escape(note)} The wallets-only file has one address per line, in winner order, and is the one to send to the project team.</p>`;
+}
+
 const createForm = () => '<h2>New raffle</h2>' + form('/raffles', input('title', 'Title', { required: true }) + input('prize', 'Prize', { required: true, hint: 'e.g. 5 WL spots' }) + textarea('description', 'Description and rules') + input('project', 'Project (optional)') + input('winners', 'Number of winners', { type: 'number', required: true, value: '1' }) + input('opens', 'Opens (WITA, empty = now)', { type: 'datetime-local' }) + input('closes', 'Closes (WITA)', { type: 'datetime-local', required: true }) + checkbox('needs_wallet', 'Entrants need a verified EVM wallet') + input('min_points', 'Minimum points to enter (0 = none)', { type: 'number', value: '0' }) + input('role_id', 'Required Discord role ID (optional)') + input('role_name', 'Role name shown to members (optional)'), 'Create raffle');
 
 export async function handle({ res, path, post, data, user, admin, db, view }) {
@@ -59,7 +67,7 @@ export async function handle({ res, path, post, data, user, admin, db, view }) {
     audit(db, user, 'raffle_create', `raffle:${created.lastInsertRowid}`);
     redirect(res, `/raffles/${created.lastInsertRowid}`); return true;
   }
-  let m = path.match(/^\/raffles\/(\d+)(?:\/(enter|leave|draw|cancel|winners\.csv|verify\.json))?$/);
+  let m = path.match(/^\/raffles\/(\d+)(?:\/(enter|leave|draw|cancel|winners\.csv|wallets\.csv|verify\.json))?$/);
   if (!m) return false;
   const r = db.prepare(`${SELECT} WHERE r.id=?`).get(Number(m[1]));
   if (!r) return send(res, 404, view('Not found', '')), true;
@@ -78,7 +86,7 @@ export async function handle({ res, path, post, data, user, admin, db, view }) {
       const winners = winnersOf(db, r.id);
       result = `<h2>Winners</h2>${winners.length ? `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th>Member</th></tr></thead><tbody>${winners.map(w => `<tr><td class="num">${w.rank}</td><td>${w.member_id === user ? `<span class="state won">${who(w)}, that is you</span>` : who(w)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No eligible entries, so nobody won.</p>'}<p class="fine">Drawn ${formatWita(r.drawn_at)}. Seed <code>${escape(r.seed)}</code>. <a href="/raffles/${r.id}/verify.json">Verification data</a></p>`;
     }
-    const adminTools = admin ? '<h2>Admin</h2>' + (r.status === 'open' && now >= r.closes_at ? form(`/raffles/${r.id}/draw`, '', 'Draw winners') : '') + (r.status === 'open' ? form(`/raffles/${r.id}/cancel`, '', 'Cancel raffle') : '') + (r.status === 'drawn' ? `<p><a href="/raffles/${r.id}/winners.csv">Download winners with wallets (CSV)</a></p>` : '') : '';
+    const adminTools = admin ? '<h2>Admin</h2>' + (r.status === 'open' && now >= r.closes_at ? form(`/raffles/${r.id}/draw`, '', 'Draw winners') : '') + (r.status === 'open' ? form(`/raffles/${r.id}/cancel`, '', 'Cancel raffle') : '') + (r.status === 'drawn' ? exportLinks(db, r) : '') : '';
     send(res, 200, view(r.title, `<p class="meta">${phaseTag(r, now)}</p>${facts([['Prize', escape(r.prize)], ['Winners', r.winner_count], ['Entries', r.entries], ['Closes', formatWita(r.closes_at)]], true)}<p class="meta">Opens ${formatWita(r.opens_at)}${r.project ? `. Project: <a href="/projects/${r.project_id}">${escape(r.project)}</a>` : ''}</p>${paragraphs(r.description)}${entry || needs || r.needs_wallet ? `<div class="panel">${needs || r.needs_wallet ? `<h2>To enter</h2><p>You need ${escape(needs && r.needs_wallet ? `${needs}, plus a verified wallet` : needs || 'a verified wallet')}. Points and role are checked when you join and again at the draw.</p>` : ''}${entry}</div>` : ''}${result}<p class="fine">Fair draw: the result is fixed by a secret seed whose fingerprint was published when this raffle was created: <code>${escape(r.seed_hash)}</code>. The seed is revealed after the draw so anyone can check it. Entrants who are no longer members at draw time are skipped.</p>${adminTools}`));
     return true;
   }
@@ -123,6 +131,12 @@ export async function handle({ res, path, post, data, user, admin, db, view }) {
     const cell = x => `"${String(x ?? '').replace(/"/g, '""').replace(/^[=+\-@]/, "'$&")}"`;
     const body = ['rank,discord_id,username,wallet,wallet_verified', ...winnersOf(db, r.id).map(w => [w.rank, w.member_id, w.username, w.wallet, w.wallet ? (w.wallet_verified ? 'yes' : 'no') : ''].map(cell).join(','))].join('\n') + '\n';
     sendFile(res, { type: 'text/csv', filename: `raffle-${r.id}-winners.csv`, body }); return true;
+  }
+  if (action === 'wallets.csv' && !post) {
+    if (r.status !== 'drawn') return send(res, 409, view('Not drawn yet', '<p>Wallets can be exported after the draw.</p>')), true;
+    // Wallets are stored as 0x + 40 hex characters, so no cell needs quoting or formula escaping; checked again here anyway.
+    const wallets = winnersOf(db, r.id).map(w => w.wallet).filter(w => /^0x[0-9a-fA-F]{40}$/.test(w || ''));
+    sendFile(res, { type: 'text/csv', filename: `raffle-${r.id}-wallets.csv`, body: ['wallet', ...wallets].join('\n') + '\n' }); return true;
   }
   send(res, 404, view('Not found', '')); return true;
 }

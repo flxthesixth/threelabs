@@ -2,6 +2,7 @@ import { escape, validUrl, link, field, form, input, textarea, select, paragraph
 import { addColumns, audit } from '../lib/db.mjs';
 import { formatWita, when, dateWita } from '../lib/time.mjs';
 import { upcomingMints, mintCard } from './mints.mjs';
+import { followControl } from '../lib/watchlist.mjs';
 
 const RISK = ['needs review', 'verified', 'high risk'];
 const STATUS_TONE = { 'high risk': 'off' };
@@ -47,7 +48,7 @@ export async function handle({ req, res, url, path, post, data, user, admin, db,
     const mints = upcomingMints(db, 50).filter(i => i.project_id === x.id);
     const links = [externalLink(x.website_url, 'Website'), externalLink(x.x_url, 'X'), externalLink(x.discord_url, 'Discord')].filter(Boolean).map(a => a.replace('<a ', '<a class="button secondary" ')).join('');
     const adminForms = admin ? '<h2>Admin</h2>' + form(`/projects/${x.id}/updates`, input('title', 'Update title', { required: true }) + textarea('body', 'Update text') + input('link', 'Link (optional)', { type: 'url' }), 'Post update') + form(`/projects/${x.id}/info`, infoFields(x), 'Save project info') + form(`/projects/${x.id}`, select('status', 'Status', RISK, x.status) + field('source', 'Evidence URL', 'url', true) + field('note', 'Reason', 'text', true) + field('x_url', 'X account URL', 'url'), 'Record review') : '';
-    send(res, 200, view(x.name, `<p class="meta">${stateTag(x.status, STATUS_TONE[x.status])}, checked ${escape(dateWita(x.checked_at))}</p>${facts([['Chain', escape(x.chain)]])}${paragraphs(x.description)}${escape(x.notes) ? `<p>${escape(x.notes)}</p>` : ''}${links ? `<div class="actions">${links}</div>` : ''}${mints.length ? '<h2>Upcoming mints</h2>' + rows(mints.map(i => mintCard(i)), '') : ''}<h2>Updates</h2>${updates.map(u => updateCard(u, admin)).join('') || '<p class="empty">No updates yet.</p>'}<h2>Evidence history</h2>${evidence.length ? `<div class="table-wrap"><table><thead><tr><th>Checked (UTC)</th><th>Note</th><th>Source</th></tr></thead><tbody>${evidence.map(e => `<tr><td>${escape(e.checked_at)}</td><td>${escape(e.note)}</td><td>${link(e.source)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No evidence recorded yet.</p>'}${adminForms}`));
+    send(res, 200, view(x.name, `<p class="meta">${stateTag(x.status, STATUS_TONE[x.status])}, checked ${escape(dateWita(x.checked_at))}</p>${facts([['Chain', escape(x.chain)]])}${paragraphs(x.description)}${escape(x.notes) ? `<p>${escape(x.notes)}</p>` : ''}${links ? `<div class="actions">${links}</div>` : ''}${followControl(db, user, x, `/projects/${x.id}`)}${mints.length ? '<h2>Upcoming mints</h2>' + rows(mints.map(i => mintCard(i)), '') : ''}<h2>Updates</h2>${updates.map(u => updateCard(u, admin)).join('') || '<p class="empty">No updates yet.</p>'}<h2>Evidence history</h2>${evidence.length ? `<div class="table-wrap"><table><thead><tr><th>Checked (UTC)</th><th>Note</th><th>Source</th></tr></thead><tbody>${evidence.map(e => `<tr><td>${escape(e.checked_at)}</td><td>${escape(e.note)}</td><td>${link(e.source)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No evidence recorded yet.</p>'}${adminForms}`));
     return true;
   }
   if (m && post) {

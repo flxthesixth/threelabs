@@ -5,28 +5,40 @@ import { dashboard } from './routes/home.mjs';
 import { escape, validUrl, validDeadline, onHost, link, field, form, redirect, send, page, sendFont, rows, facts, sectionHead, externalLink } from './lib/http.mjs';
 import { verify, pack, cookie } from './lib/session.mjs';
 import { authorizeUrl, exchangeCode, fetchProfile, fetchGuildMember, snowflake } from './lib/discord.mjs';
-import { needsRecheck, memberRow, overrides, applyDiscordCheck } from './lib/access.mjs';
+import { needsRecheck, memberRow, overrides, eligible, applyDiscordCheck } from './lib/access.mjs';
+import { genesisConfig, checkConfig, genesisChecker } from './lib/genesis.mjs';
+import * as genesisAccess from './routes/genesis.mjs';
 import * as projects from './routes/projects.mjs';
 import * as mints from './routes/mints.mjs';
 import * as raffles from './routes/raffles.mjs';
 import * as wallet from './routes/wallet.mjs';
 import * as points from './routes/points.mjs';
 import * as mine from './routes/mine.mjs';
+import * as watchlist from './routes/watchlist.mjs';
 import { award, DEFAULT_SUBMISSION_POINTS } from './lib/points.mjs';
 
 // Order matters only for schema: wallet adds an index on members.wallet, added below.
-const features = [projects, mints, raffles, wallet, points, mine];
+const features = [projects, mints, raffles, wallet, points, mine, watchlist];
 
 const extraLinks = x => `X: ${link(x.x_url)} · Discord: ${link(x.discord_url)} · Website: ${link(x.website_url)} · Marketplace: ${link(x.marketplace_url)}`;
 const ruleChecks = x => `A: Source provided (identity unverified) · B: Identity: unverified · C: ${x.tasks?.trim() && x.deadline ? 'Tasks and deadline provided' : 'Tasks or deadline unverified'}`;
 const safeNext = x => typeof x === 'string' && /^\/[a-z0-9/_-]{0,150}$/i.test(x) && !x.startsWith('//') && !['/login', '/callback', '/logout'].includes(x) ? x : '/opportunities';
 const SESSION_DAYS = 7;
 
-export function createApp({ dbPath = 'radar.db', adminIds = [], secret, origin, clientId, clientSecret, guildId = '', memberRoleIds = [], submissionPoints = DEFAULT_SUBMISSION_POINTS, fetcher = fetch, testMode = false }) {
+// Reads a small urlencoded form body. Returns the fields, or a number (HTTP status) when the body is refused.
+async function readForm(req) {
+  if (!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded')) return 415;
+  let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 15000) return 413; }
+  return Object.fromEntries(new URLSearchParams(body));
+}
+
+export function createApp({ dbPath = 'radar.db', adminIds = [], secret, origin, clientId, clientSecret, guildId = '', memberRoleIds = [], submissionPoints = DEFAULT_SUBMISSION_POINTS, genesis: genesisSettings = null, fetcher = fetch, testMode = false }) {
   if (!secret || !origin) throw new Error('SESSION_SECRET and ORIGIN required');
   if (guildId && !snowflake(guildId)) throw new Error('DISCORD_GUILD_ID must be a Discord ID');
   if (!memberRoleIds.every(snowflake)) throw new Error('DISCORD_MEMBER_ROLE_IDS must be comma-separated Discord IDs');
   if (!Number.isInteger(submissionPoints) || submissionPoints < 0) throw new Error('POINTS_PER_APPROVED_SUBMISSION must be a whole number from 0');
+  // Genesis NFT access is off unless the contract, chain and RPC URL are all configured.
+  const genesis = genesisSettings ? (genesisSettings.holds ? genesisSettings : genesisChecker(checkConfig(genesisSettings), fetcher)) : null;
   const db = new DatabaseSync(dbPath); db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
   db.exec(`CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('member','admin')));
 CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, submitter TEXT NOT NULL, title TEXT NOT NULL, source TEXT NOT NULL, project TEXT NOT NULL, x_url TEXT NOT NULL DEFAULT '', deadline TEXT NOT NULL DEFAULT '', tasks TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -43,7 +55,8 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
   for (const id of adminIds) db.prepare("INSERT INTO members(id,role) VALUES(?,'admin') ON CONFLICT(id) DO UPDATE SET role='admin', blocked=0").run(id);
   const base = new URL(origin), secure = base.protocol === 'https:';
   const clearState = cookie('radar_state', '', { maxAge: 0, secure });
-  const pending = id => `<p>Access is for threelabx members. Join the threelabx Discord server and get the member role, then log in again.</p>${id ? `<p>Your Discord ID: ${escape(id)}</p>` : ''}<p><a href="/login">Login with Discord</a></p>`;
+  // signedIn: the person has a session (Discord login worked) but is not a member, so the genesis NFT pages are open to them.
+  const pending = (id, signedIn = false) => `<p>Access is for threelabx members. Join the threelabx Discord server and get the member role, then log in again.</p>${signedIn ? genesisAccess.offer(genesis) : ''}${id ? `<p>Your Discord ID: ${escape(id)}</p>` : ''}<p><a href="/login">Login with Discord</a></p>`;
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, base), path = url.pathname;
@@ -85,32 +98,48 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
           try { guildMember = await fetchGuildMember(accessToken, guildId, fetcher); }
           catch (e) { console.error(e.message); if (!overrides(existing)) return send(res, 502, view('Discord error', '<p>Could not check your server membership. Try again in a minute.</p>')); }
         }
-        const outcome = applyDiscordCheck(db, { profile, row: existing, guildMember, memberRoleIds });
-        if (outcome !== 'granted') return send(res, 403, view('Access pending', pending(profile.id)));
-        res.setHeader('set-cookie', [clearState, cookie('radar_session', pack({ id: profile.id, exp: Date.now() + SESSION_DAYS * 86400000 }, secret), { maxAge: SESSION_DAYS * 86400, secure })]);
+        // Without the role, a verified wallet that holds the genesis NFT keeps the member in (when that check is on).
+        let holdsGenesis;
+        if (genesis && existing?.wallet && !existing.blocked && !overrides(existing) && !eligible(guildMember, memberRoleIds)) {
+          try { holdsGenesis = await genesis.holds(existing.wallet); }
+          catch (e) { console.error(e.message); return send(res, 502, view('Could not check the NFT', '<p>The site could not read the chain to check your genesis NFT. Try again in a minute.</p>')); }
+        }
+        const outcome = applyDiscordCheck(db, { profile, row: existing, guildMember, memberRoleIds, holdsGenesis });
+        const session = cookie('radar_session', pack({ id: profile.id, name: profile.username, exp: Date.now() + SESSION_DAYS * 86400000 }, secret), { maxAge: SESSION_DAYS * 86400, secure });
+        if (outcome !== 'granted') {
+          // With the NFT check on, a person without the role keeps a session so they can verify a wallet that holds one.
+          if (genesis && outcome === 'denied') res.setHeader('set-cookie', [clearState, session]);
+          return send(res, 403, view('Access pending', pending(profile.id, Boolean(genesis && outcome === 'denied'))));
+        }
+        res.setHeader('set-cookie', [clearState, session]);
         return redirect(res, safeNext(stateCookie.next));
       }
       if (path === '/logout' && post) {
         if (req.headers.origin !== origin && !testMode) return send(res, 403, view('Forbidden', '<p>Invalid origin.</p>'));
         res.setHeader('set-cookie', cookie('radar_session', '', { maxAge: 0, secure })); return redirect(res, '/');
       }
-      if (path === '/' && !active) return send(res, 200, view('ThreeLabs', '<div class="welcome"><p class="lede">Mint times, raffles and project notes for the threelabx Discord. Members only.</p><p>Log in with the Discord account you use in the server. Access follows your member role in the server.</p><a class="button" href="/login">Log in with Discord</a></div>', 'The threelabx members\' site'));
+      if (path === '/' && !active && !(user && !member && genesis)) return send(res, 200, view('ThreeLabs', `<div class="welcome"><p class="lede">Mint times, raffles and project notes for the threelabx Discord. Members only.</p><p>Log in with the Discord account you use in the server. Access follows your member role in the server${genesis ? `, or holding a ${escape(genesis.config.name)}` : ''}.</p><a class="button" href="/login">Log in with Discord</a></div>`, 'The threelabx members\' site'));
       if (!user) return send(res, 401, view('Login required', '<a href="/login">Login with Discord</a>'));
       if (row?.blocked) return send(res, 403, view('Access blocked', '<p>Your access was removed by an admin.</p>'));
+      if (!member && genesis) {
+        if (!genesisAccess.PATHS.includes(path)) return send(res, 403, view('Access pending', pending(user, true)));
+        let data;
+        if (post) {
+          if (req.headers.origin !== origin && !testMode || req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, view('Forbidden', '<p>Invalid origin.</p>'));
+          data = await readForm(req); if (typeof data === 'number') return send(res, data, view(data === 413 ? 'Too large' : 'Unsupported input', ''));
+        }
+        return genesisAccess.handlePending({ req, res, path, post, data, user, username: session?.name, db, view, origin, genesis });
+      }
       if (!member) return send(res, 403, view('Access pending', pending(user)));
       if (recheck) return post ? send(res, 401, view('Login again', '<p>Your daily membership check is due.</p><p><a href="/login">Login with Discord</a></p>')) : redirect(res, `/login?next=${encodeURIComponent(path)}`);
       if (post && req.headers.origin !== origin && !testMode) return send(res, 403, view('Forbidden', '<p>Invalid origin.</p>'));
       if (post && req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, view('Forbidden', '<p>Invalid origin.</p>'));
       let data;
-      if (post) {
-        if (!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded')) return send(res, 415, view('Unsupported input', ''));
-        let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 15000) return send(res, 413, view('Too large', '')); }
-        data = Object.fromEntries(new URLSearchParams(body));
-      }
+      if (post) { data = await readForm(req); if (typeof data === 'number') return send(res, data, view(data === 413 ? 'Too large' : 'Unsupported input', '')); }
       if (path === '/' && !post) {
         return send(res, 200, view('ThreeLabs', dashboard(db, user), 'Coming up'));
       }
-      const ctx = { req, res, url, path, post, data, user, admin, db, view, origin };
+      const ctx = { req, res, url, path, post, data, user, admin, db, view, origin, genesis };
       for (const feature of features) if (await feature.handle(ctx)) return;
       if (path === '/submissions/new' && !post) return send(res, 200, view('Submit opportunity', form('/submissions', field('title', 'Title', 'text', true) + field('source', 'Official source URL', 'url', true) + field('project', 'Project', 'text', true) + '<label>Category<select name="category"><option>Airdrop</option><option>NFT</option><option>Testnet</option><option>Other</option></select></label>' + field('x_url', 'X account URL', 'url') + field('discord_url', 'Discord invite URL', 'url') + field('website_url', 'Website URL', 'url') + field('marketplace_url', 'Marketplace collection URL', 'url') + field('deadline', 'Deadline', 'date') + '<label>Tasks, one per line<textarea name="tasks"></textarea></label>', 'Submit for review')));
       if (path === '/submissions' && post) {
@@ -191,8 +220,10 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         if (!admin) return send(res, 403, view('Forbidden', ''));
         const actions = '<label>Action<select name="role"><option value="member">Keep as member (manual)</option><option value="admin">Make admin</option><option value="block">Block</option><option value="unblock">Unblock</option><option value="remove">Remove</option></select></label>';
         const rows = db.prepare('SELECT * FROM members ORDER BY blocked DESC, role, id').all();
-        const access = guildId ? `<p>Discord members with ${memberRoleIds.length ? 'a member role' : 'any role'} get in automatically and are re-checked every 24 hours. Manual members and admins stay even without the role. Removing a Discord member only lasts until they log in again; use Block to keep someone out.</p>` : '<p>Discord server check is off (no DISCORD_GUILD_ID), so only manually added members get in.</p>';
-        return send(res, 200, view('Members', access + form('/members/add', field('id', 'Discord user ID', 'text', true) + '<label>Role<select name="role"><option>member</option><option>admin</option></select></label>', 'Add manually') + rows.map(x => `<article>${escape(x.id)}${x.username ? ` · ${escape(x.username)}` : ''} · ${escape(x.role)} · ${x.source === 'discord' ? 'via Discord role' : 'manual'}${x.blocked ? ' · BLOCKED' : ''}${x.checked_at ? ` · checked ${escape(x.checked_at.slice(0, 16).replace('T', ' '))} UTC` : ''}${x.id === user ? '' : form(`/members/${escape(x.id)}`, actions, 'Apply')}</article>`).join('')));
+        const access = (guildId ? `<p>Discord members with ${memberRoleIds.length ? 'a member role' : 'any role'} get in automatically and are re-checked every 24 hours. Manual members and admins stay even without the role. Removing a Discord member only lasts until they log in again; use Block to keep someone out.</p>` : '<p>Discord server check is off (no DISCORD_GUILD_ID), so only manually added members get in.</p>')
+          + (genesis ? `<p>Holders of the ${escape(genesis.config.name)} (contract <code>${escape(genesis.config.contract)}</code>, chain ${genesis.config.chainId}) also get in after verifying the wallet that holds it, and are re-checked every 24 hours.</p>` : '<p>Genesis NFT access is off (GENESIS_NFT_CONTRACT, GENESIS_NFT_CHAIN_ID and GENESIS_NFT_RPC_URL are not set).</p>');
+        const via = { discord: 'via Discord role', nft: 'via genesis NFT', manual: 'manual' };
+        return send(res, 200, view('Members', access + form('/members/add', field('id', 'Discord user ID', 'text', true) + '<label>Role<select name="role"><option>member</option><option>admin</option></select></label>', 'Add manually') + rows.map(x => `<article>${escape(x.id)}${x.username ? ` · ${escape(x.username)}` : ''} · ${escape(x.role)} · ${via[x.source] || 'manual'}${x.blocked ? ' · BLOCKED' : ''}${x.checked_at ? ` · checked ${escape(x.checked_at.slice(0, 16).replace('T', ' '))} UTC` : ''}${x.id === user ? '' : form(`/members/${escape(x.id)}`, actions, 'Apply')}</article>`).join('')));
       }
       return send(res, 404, view('Not found', ''));
     } catch (e) { console.error('request error:', e); send(res, 500, page('Server error', '<p>Try again later.</p>')); }
@@ -202,7 +233,8 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const { SESSION_SECRET, ORIGIN, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_GUILD_ID, DISCORD_MEMBER_ROLE_IDS, ADMIN_DISCORD_IDS, DB_PATH, PORT, POINTS_PER_APPROVED_SUBMISSION } = process.env;
+  const genesis = genesisConfig(process.env);
   const list = x => (x || '').split(',').map(s => s.trim()).filter(Boolean);
-  const app = createApp({ dbPath: DB_PATH || 'radar.db', adminIds: list(ADMIN_DISCORD_IDS), secret: SESSION_SECRET, origin: ORIGIN, clientId: DISCORD_CLIENT_ID, clientSecret: DISCORD_CLIENT_SECRET, guildId: (DISCORD_GUILD_ID || '').trim(), memberRoleIds: list(DISCORD_MEMBER_ROLE_IDS), submissionPoints: POINTS_PER_APPROVED_SUBMISSION ? Number(POINTS_PER_APPROVED_SUBMISSION) : DEFAULT_SUBMISSION_POINTS });
+  const app = createApp({ dbPath: DB_PATH || 'radar.db', adminIds: list(ADMIN_DISCORD_IDS), secret: SESSION_SECRET, origin: ORIGIN, clientId: DISCORD_CLIENT_ID, clientSecret: DISCORD_CLIENT_SECRET, guildId: (DISCORD_GUILD_ID || '').trim(), memberRoleIds: list(DISCORD_MEMBER_ROLE_IDS), submissionPoints: POINTS_PER_APPROVED_SUBMISSION ? Number(POINTS_PER_APPROVED_SUBMISSION) : DEFAULT_SUBMISSION_POINTS, genesis });
   app.listen(Number(PORT || 3000), '127.0.0.1', () => console.log(`ThreeLabs listening on 127.0.0.1:${PORT || 3000}`));
 }

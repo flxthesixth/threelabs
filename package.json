@@ -5,7 +5,7 @@
   "engines": { "node": ">=22.5" },
   "scripts": {
     "start": "node app.mjs",
-    "test": "node --test test.mjs reminders.test.mjs access.test.mjs features.test.mjs wallet.test.mjs points.test.mjs"
+    "test": "node --test test.mjs reminders.test.mjs access.test.mjs features.test.mjs wallet.test.mjs points.test.mjs genesis.test.mjs watchlist.test.mjs"
   },
   "dependencies": {
     "@noble/curves": "2.5.0",

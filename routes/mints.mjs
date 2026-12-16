@@ -2,6 +2,7 @@ import { escape, validUrl, form, input, textarea, select, paragraphs, externalLi
 import { audit, projectId } from '../lib/db.mjs';
 import { parseWita, toWitaInput, formatWita, timeWita, when } from '../lib/time.mjs';
 import { icsEvent } from '../lib/ics.mjs';
+import { followControl } from '../lib/watchlist.mjs';
 
 export const PHASES = ['GTD', 'WL', 'FCFS', 'Public', 'Other'];
 
@@ -66,7 +67,7 @@ export async function handle({ res, url, path, post, data, user, admin, db, view
     const x = db.prepare(`${SELECT} WHERE m.id=?`).get(Number(m[1])); if (!x) return send(res, 404, view('Not found', '')), true;
     const adminForms = admin ? '<h2>Edit</h2>' + form(`/mints/${x.id}`, mintFields(x), 'Save mint') + (x.status === 'cancelled' ? '' : form(`/mints/${x.id}/cancel`, '', 'Cancel this mint')) : '';
     const actions = [x.mint_url && x.status !== 'cancelled' ? externalLink(x.mint_url, 'Open mint page').replace('<a ', '<a class="button" ') : '', x.status === 'cancelled' ? '' : `<a class="button secondary" href="/mints/${x.id}.ics">Add to calendar</a>`].filter(Boolean).join('');
-    send(res, 200, view(`${x.project} ${x.phase} mint`, `<p class="meta">${stateOf(x)}</p>${facts([['Starts', formatWita(x.starts_at)], ['Ends', x.ends_at ? formatWita(x.ends_at) : ''], ['Price', escape(x.price)], ['Supply', escape(x.supply)], ['Chain', escape(chainOf(x))]], true)}${actions ? `<div class="actions">${actions}</div>` : ''}${paragraphs(x.notes)}<p><a href="/projects/${x.project_id}">About ${escape(x.project)}</a></p><p class="fine">Always check the mint link against the project's official accounts before connecting a wallet.</p>${adminForms}`));
+    send(res, 200, view(`${x.project} ${x.phase} mint`, `<p class="meta">${stateOf(x)}</p>${facts([['Starts', formatWita(x.starts_at)], ['Ends', x.ends_at ? formatWita(x.ends_at) : ''], ['Price', escape(x.price)], ['Supply', escape(x.supply)], ['Chain', escape(chainOf(x))]], true)}${actions ? `<div class="actions">${actions}</div>` : ''}${paragraphs(x.notes)}<p><a href="/projects/${x.project_id}">About ${escape(x.project)}</a></p>${followControl(db, user, { id: x.project_id, name: x.project }, `/mints/${x.id}`)}<p class="fine">Always check the mint link against the project's official accounts before connecting a wallet.</p>${adminForms}`));
     return true;
   }
   if (m && post) {

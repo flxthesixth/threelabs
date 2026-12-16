@@ -9,6 +9,8 @@ The members-only site for the threelabx community. Members log in with Discord a
 - **Opportunities**: members submit airdrop, NFT and testnet links; admins review them before they appear.
 - **Wallet verification** (`/wallet`): members prove they own an EVM wallet by signing a message. Raffles that need a wallet use this verified wallet, never a typed address.
 - **Mine** (`/mine`): the member's verified wallet, points and their history, raffle entries and results, wins, the next mints, and their submissions.
+- **Watchlist** (`/watchlist`): members follow projects from a project or mint page and get a Discord DM 24 hours and 1 hour before each mint of the projects they follow.
+- **Genesis NFT access**: holders of the threelabx genesis NFT get in by verifying the wallet that holds it, next to the Discord member role (off until configured, see below).
 - **Points** (`/points`, admins): members get points when an opportunity they submitted is approved; admins can add or take away points with a reason.
 
 Admins add mints, raffles, projects and updates from the same pages, and manage access on `/members`.
@@ -23,6 +25,7 @@ Members log in with Discord. With `DISCORD_GUILD_ID` set, login also asks Discor
 - Admins (`ADMIN_DISCORD_IDS` or made admin on the Members page) and members added by hand on the Members page always get in, with or without the role.
 - Block on the Members page keeps someone out at once, even if they still hold the role. Remove only lasts until a Discord member logs in again.
 - Without `DISCORD_GUILD_ID`, the site behaves as before: only members added by hand get in.
+- With the genesis NFT check configured, someone without the role can also get in by verifying a wallet that holds a genesis NFT (next section).
 
 To copy the IDs, turn on Developer Mode in Discord (User Settings > Advanced), then right-click the server name > Copy Server ID, and right-click the role in Server Settings > Roles > Copy Role ID. The OAuth redirect URI stays `ORIGIN/callback`.
 
@@ -33,14 +36,39 @@ On `/wallet` a member enters or connects a wallet and gets a short message to si
 - The page has a **Connect browser wallet** / **Sign with browser wallet** button for MetaMask, Rabby, OKX and other injected wallets. On a phone, open the site in the wallet app's own browser. Without a browser wallet, a signature made elsewhere can be pasted in.
 - One wallet per member, and a wallet can belong to only one member. Verifying a new wallet moves the member's entries in open wallet raffles to it; removing the wallet takes them out of those raffles.
 - The wallet page is the only page that loads a script, and only the site's own `/wallet.js` (its Content-Security-Policy adds `script-src 'self'`).
-- Later, access or raffles can be tied to holding a threelabx genesis NFT by reading `verifiedWallet(db, memberId)` from `lib/wallet.mjs`; that check is not built yet.
 - Raffle entries made before this change keep their typed wallet; the winners CSV has a `wallet_verified` column to tell them apart.
+
+## Genesis NFT access
+
+Holding a threelabx genesis NFT is a second way in, next to the Discord member role. It is off until these are set on the server (there are no defaults):
+
+| Variable | What it is |
+| --- | --- |
+| `GENESIS_NFT_CONTRACT` | The genesis NFT contract address (0x...). |
+| `GENESIS_NFT_CHAIN_ID` | The chain ID the contract is on, as a number (1 = Ethereum, 8453 = Base, and so on). The site checks that the RPC is on this chain. |
+| `GENESIS_NFT_RPC_URL` | An https JSON-RPC URL for that chain. If the provider puts a key in the URL, treat the URL as a secret. |
+| `GENESIS_NFT_TOKEN_ID` | Only for an ERC-1155 contract: the token ID. Leave it empty for ERC-721. |
+| `GENESIS_NFT_NAME` | Optional name shown to people, default "threelabx genesis NFT". |
+
+Setting only some of the first three stops the site at start with a message naming what is missing.
+
+- Someone who logs in with Discord without the member role sees "Access pending" with a link to **Verify the wallet that holds it** (`/access/wallet`). They sign the same one-time message as on `/wallet`. The site then reads `balanceOf` from the contract with an `eth_call`; if the wallet holds at least one, they become a member (shown as "via genesis NFT" on the Members page) and the wallet becomes their verified wallet.
+- NFT members are re-checked at least every 24 hours, like role members. Either the role or the NFT keeps them in: a role member who loses the role but holds the NFT stays, and an NFT member who gets the role moves back to "via Discord role". Someone with neither is removed at the check.
+- If the chain cannot be read (RPC down, wrong chain, wrong contract), nobody is let in or removed on the NFT's account; the person is asked to try again.
+- Blocked people stay out whatever they hold. Each wallet still belongs to one member.
 
 ## Points and raffle requirements
 
 Every points change is a row in the `points` table with a reason, so totals can be explained. An approved submission gives its submitter 10 points (once per submission); set `POINTS_PER_APPROVED_SUBMISSION` to change that, or `0` to turn it off. Admins add or take away points for anything else on `/points`.
 
 When creating a raffle, admins can set a minimum number of points and a required Discord role (role ID, plus an optional name to show members). Both are checked when a member joins and again at the draw; entrants who no longer meet them are skipped, and the verification file lists only the entrants who were drawn from. Roles are read from Discord at each login (and at the daily re-check for members who got in by role), including for admins and manual members when `DISCORD_GUILD_ID` is set, so a member who just got a role should log out and back in.
+
+## Raffle winner exports
+
+After a draw, admins see two downloads on the raffle page:
+
+- **Winners list (CSV)**: rank, Discord ID, username, wallet and whether the wallet was verified.
+- **Winner wallets only (CSV)**: one `wallet` column, one address per winner in winner order, with no Discord IDs or names. This is the file to send to a project team. The page says how many winners have no wallet and how many wallets were typed in before wallet verification existed.
 
 ## Look and feel
 
@@ -68,6 +96,16 @@ node app.mjs
 */10 * * * * cd /path/to/threelabs && node reminders.mjs >> reminders.log 2>&1
 ```
 
-Each reminder goes out once. If a run is late, only the nearest reminder is posted. To see what would be posted without sending anything or changing the database, run `REMINDERS_DRY_RUN=1 node reminders.mjs`. It does not send direct messages.
+Each reminder goes out once. If a run is late, only the nearest reminder is posted. To see what would be posted without sending anything or changing the database, run `REMINDERS_DRY_RUN=1 node reminders.mjs`.
+
+### Watchlist DMs
+
+With `DISCORD_BOT_TOKEN` set, the same run also sends each member who follows a project a direct message 24 hours and 1 hour before each of its mints. `DISCORD_WEBHOOK_URL` and `DISCORD_BOT_TOKEN` can each be used alone or together.
+
+1. In the Discord Developer Portal, open the application used for login (or a new one), go to **Bot**, and copy its token (Discord shows it once; use Reset Token if you no longer have it). Put it only in the server's environment as `DISCORD_BOT_TOKEN`. Never commit it, paste it into chat, or put it in the database.
+2. Invite the bot to the threelabx server (OAuth2 > URL Generator, scope `bot`, no permissions needed). It needs no privileged intents.
+3. Discord only delivers a DM to someone who shares a server with the bot and allows direct messages from server members. When Discord refuses, that reminder is logged as refused and not retried, and the member's watchlist page tells them how to turn DMs on.
+
+The bot opens one DM channel per member and reuses it, waits between messages, and waits out a rate limit once before leaving the rest for the next run. `REMINDERS_DRY_RUN=1` also prints the DMs it would send when `DISCORD_BOT_TOKEN` is set, without calling Discord.
 
 URL checks validate format and selected hosts, not project identity or safety. Review labels record an administrator's judgment, not a safety guarantee. Paid API data and automated X account-history checks are not included. Local tests do not verify production OAuth, webhook delivery, or public reachability.
