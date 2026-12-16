@@ -229,7 +229,7 @@ test('the header: sections in one row, Admin menu only for admins, Mine as the m
     assert.match(admin, /<details class="menu"><summary class="here">Admin/);
     assert.match(admin, /<a href="\/members" aria-current="page"><strong>Members<\/strong>/);
     const visitor = await (await t.get('', '/')).text();
-    assert.match(visitor, /<a class="cta" href="\/login">Log in with Discord<\/a>/);
+    assert.match(visitor, /<a class="cta" href="\/login"><span class="long">Log in with Discord<\/span><span class="short">Log in<\/span><\/a>/);
     assert.doesNotMatch(visitor, /class="sections"/);
   } finally { await t.close(); }
 });

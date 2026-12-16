@@ -12,6 +12,7 @@ The members-only site for the threelabx community. Members log in with Discord a
 - **Watchlist** (`/watchlist`): members follow projects from a project or mint page and get a Discord DM 24 hours and 1 hour before each mint of the projects they follow.
 - **Genesis NFT access**: holders of the threelabx genesis NFT get in by verifying the wallet that holds it, next to the Discord member role (off until configured, see below).
 - **Points** (`/points`, admins): members get points when an opportunity they submitted is approved; admins can add or take away points with a reason.
+- **English or Indonesian, light or dark**: a globe menu in the header switches the language, and a moon/sun button switches between dark and light mode (see Language and dark mode below).
 
 Admins add mints, raffles, projects and updates from the same pages, and manage access on `/members`.
 
@@ -74,9 +75,19 @@ After a draw, admins see two downloads on the raffle page:
 
 All pages share one stylesheet, `theme.css`, inlined into each page. The design is a schedule: a light ground, dark slate text, cobalt links, and a yellow highlighter mark kept for what is live, joined or won. Mints and raffles are listed as rows led by their date (in WITA); details sit beside the date as label and value pairs, and ledgers are plain tables.
 
-The header is one sticky row: the site name, the member sections, an Admin menu for admins, then Submit, Log out and a dark Mine button. Below 1060px wide the sections fold into a menu button. Both menus use `<details>`, so they work without scripts. The member home is a dashboard: points, wallet and raffle entries at the top, a "Right now" list when a mint is live or a raffle closes within a day, then the mint schedule beside open raffles and the latest updates.
+The header is one sticky row: the site name, the member sections, an Admin menu for admins, then the language globe, the dark/light button, Submit, Log out and a dark Mine button. Below 1060px wide the sections fold into a menu button. Both menus use `<details>`, so they work without scripts. The member home is a dashboard: points, wallet and raffle entries at the top, a "Right now" list when a mint is live or a raffle closes within a day, then the mint schedule beside open raffles and the latest updates.
 
 The typeface is Schibsted Grotesk, served by the site itself from `public/fonts/` (SIL Open Font License, text in `public/fonts/OFL.txt`), so pages load no outside resources and the content security policy only adds `font-src 'self'`.
+
+## Language and dark mode
+
+Every page, the admin pages included, comes in English (the default) and Indonesian. The globe button in the header opens a menu with both languages; the button beside it switches between dark and light mode. Both are small forms that post to `/prefs/lang` and `/prefs/theme`, so they work without scripts and also before logging in. The choice is kept for a year in the cookies `tl_lang` (`en` or `id`) and `tl_theme` (`light` or `dark`), and the visitor comes back to the page they were on. Until someone picks a mode, the site follows the device's light/dark setting.
+
+Text is written in English in the code as `t('English text', { name })`. The Indonesian text lives in `lib/i18n-id.mjs`, keyed by that English text; edit a value there to change a translation. When you add or change an English text, add its Indonesian text too: `npm test` fails if one is missing or if its `{placeholders}` or links differ from the English. A word that needs a different translation in one place goes in as `'context: Text'` and is looked up with `tIn('context', 'Text')` (a raffle's state "Open" is "Dibuka", an "Open" link is "Buka"). Values stored in the database (mint phases, statuses, categories, roles) stay in English and are translated when shown, as are the automatic point reasons. What admins and members type is shown as typed.
+
+Dark mode uses the same colour variables at the top of `theme.css`, with a dark value for each; the dark block appears twice (for a saved choice and for the system setting) and a test keeps the two identical. The yellow mark stays for what is live or won.
+
+Discord reminders and DMs from `reminders.mjs` are still in English only, since the site does not yet know each member's language outside the browser.
 
 ## Run locally
 

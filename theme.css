@@ -1,6 +1,10 @@
-/* ThreeLabs: a members' schedule. Light ground, slate ink, cobalt links, and a highlighter mark only for what is live or won. */
+/* ThreeLabs: a members' schedule. Light ground, slate ink, cobalt links, and a highlighter mark only for what is live or won.
+   Dark mode keeps the same restraint: a deep slate ground, soft ink, lighter cobalt, and the same yellow mark for live or won. */
 @font-face{font-family:"Schibsted Grotesk";src:url(/fonts/schibsted-grotesk.woff2) format("woff2");font-weight:400 900;font-style:normal;font-display:swap}
-:root{color-scheme:light;--ground:#edefea;--surface:#fff;--ink:#142028;--muted:#59656c;--line:#d2d7d0;--line-strong:#a9b1aa;--link:#2340c4;--link-hover:#16298a;--mark:#f3dd4c;--live:#0f6b48;--off:#9a3b12;--radius:8px;--measure:68ch}
+:root{color-scheme:light;--ground:#edefea;--surface:#fff;--ink:#142028;--muted:#59656c;--line:#d2d7d0;--line-strong:#a9b1aa;--link:#2340c4;--link-hover:#16298a;--mark:#f3dd4c;--live:#0f6b48;--off:#9a3b12;--on-ink:#fff;--ink-hover:#26394a;--on-mark:#142028;--shadow:rgba(20,32,40,.13);--shadow-soft:rgba(20,32,40,.10);--focus-ring:rgba(35,64,196,.18);--radius:8px;--measure:68ch}
+/* Dark mode: a saved choice (data-theme on <html>) wins; with no choice the system setting decides. Both blocks hold the same values. */
+:root[data-theme=dark]{color-scheme:dark;--ground:#12171b;--surface:#1a2126;--ink:#e6e9e4;--muted:#9aa5ab;--line:#2c353b;--line-strong:#46525a;--link:#8fa6ff;--link-hover:#b6c5ff;--mark:#f3dd4c;--live:#4cc38a;--off:#f08a5d;--on-ink:#12171b;--ink-hover:#ffffff;--on-mark:#142028;--shadow:rgba(0,0,0,.5);--shadow-soft:rgba(0,0,0,.45);--focus-ring:rgba(143,166,255,.3)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--ground:#12171b;--surface:#1a2126;--ink:#e6e9e4;--muted:#9aa5ab;--line:#2c353b;--line-strong:#46525a;--link:#8fa6ff;--link-hover:#b6c5ff;--mark:#f3dd4c;--live:#4cc38a;--off:#f08a5d;--on-ink:#12171b;--ink-hover:#ffffff;--on-mark:#142028;--shadow:rgba(0,0,0,.5);--shadow-soft:rgba(0,0,0,.45);--focus-ring:rgba(143,166,255,.3)}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100vh;background:var(--ground);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"tnum" 1}
@@ -29,29 +33,56 @@ small{font-size:14px;color:var(--muted)}
 .chev{flex:none;color:var(--muted);transition:transform .15s ease}
 .menu[open] .chev{transform:rotate(180deg)}
 .menu[open] summary{background:var(--ground)}
-.dropdown{position:absolute;top:calc(100% + 10px);left:-6px;min-width:290px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(20,32,40,.13)}
+.dropdown{position:absolute;top:calc(100% + 10px);left:-6px;min-width:290px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px var(--shadow)}
 .dropdown a{display:block;padding:10px 12px;border-radius:8px;color:var(--ink);text-decoration:none}
 .dropdown a:hover{background:var(--ground);color:var(--ink);text-decoration:none}
 .dropdown strong{display:block;font-size:15px;font-weight:650}
 .dropdown span{display:block;margin-top:1px;font-size:13px;color:var(--muted)}
 .dropdown a[aria-current=page] strong{color:var(--link)}
 .account{display:flex;align-items:center;gap:4px;margin-left:auto;flex:none}
-.cta{display:inline-flex;align-items:center;min-height:42px;margin-left:6px;padding:0 20px;border-radius:999px;background:var(--ink);color:#fff;font-size:15px;font-weight:650;text-decoration:none;white-space:nowrap}
-.cta:hover{background:#26394a;color:#fff;text-decoration:none}
+.cta{display:inline-flex;align-items:center;min-height:42px;margin-left:6px;padding:0 20px;border-radius:999px;background:var(--ink);color:var(--on-ink);font-size:15px;font-weight:650;text-decoration:none;white-space:nowrap}
+.cta:hover{background:var(--ink-hover);color:var(--on-ink);text-decoration:none}
 .cta:active{transform:translateY(1px)}
 .cta[aria-current=page]{background:var(--link)}
 .mobile-menu{display:none}
+/* Language menu (globe) and light/dark switch, beside the account actions. The switch shows only the button that
+   moves away from the scheme in use. */
+.site-header .lang-menu summary{padding:0 8px;gap:4px}
+.lang-menu .code{font-size:13px;font-weight:650;letter-spacing:.02em}
+.lang-menu .dropdown{left:auto;right:0;min-width:210px}
+.lang-menu .dropdown button{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:0;padding:10px 12px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-weight:400;text-align:left;transition:none}
+.lang-menu .dropdown button:hover{background:var(--ground);color:var(--ink);border:0;transform:none}
+.lang-menu .dropdown button span{margin:0;font-size:12px;font-weight:650}
+.lang-menu .dropdown button[aria-current=true]{background:var(--ground)}
+.lang-menu .dropdown button[aria-current=true] strong{color:var(--link)}
+.theme-switch button{display:inline-flex;align-items:center;justify-content:center;width:40px;min-height:40px;padding:0;border:0;border-radius:8px;background:none;color:var(--ink);transition:none}
+.theme-switch button:hover{background:var(--ground);color:var(--ink);border:0;transform:none}
+.theme-switch .to-light{display:none}
+:root[data-theme=dark] .theme-switch .to-dark{display:none}
+:root[data-theme=dark] .theme-switch .to-light{display:inline-flex}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .theme-switch .to-dark{display:none}:root:not([data-theme=light]) .theme-switch .to-light{display:inline-flex}}
+.cta .short{display:none}
 @media(max-width:1059px){
   .sections,.account>.quiet,.account>.logout{display:none}
   .mobile-menu{display:block}
   .mobile-menu summary{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;margin-left:4px;border-radius:10px;color:var(--ink)}
   .mobile-menu[open] summary{background:var(--ground)}
-  .sheet{position:absolute;left:0;right:0;top:100%;max-height:calc(100vh - 68px);overflow:auto;padding:4px 16px 20px;background:var(--surface);border-bottom:1px solid var(--line);box-shadow:0 18px 34px rgba(20,32,40,.10)}
+  .sheet{position:absolute;left:0;right:0;top:100%;max-height:calc(100vh - 68px);overflow:auto;padding:4px 16px 20px;background:var(--surface);border-bottom:1px solid var(--line);box-shadow:0 18px 34px var(--shadow-soft)}
   .sheet nav{display:flex;flex-direction:column}
   .sheet nav a{display:flex;align-items:center;min-height:50px;padding:0 6px;border-bottom:1px solid var(--line);color:var(--ink);font-size:17px;font-weight:500;text-decoration:none}
   .sheet nav a[aria-current=page]{color:var(--link);font-weight:650}
   .sheet .group{margin:20px 6px 2px;font-size:13px;font-weight:600;color:var(--muted)}
   .sheet .logout button{margin-top:14px;padding:0 6px;color:var(--muted)}
+}
+/* Small phones: the globe drops its code and arrow, and the log-in button says only "Log in", so the row still fits. */
+@media(max-width:640px){
+  .site-header .bar{gap:12px;padding-left:16px;padding-right:16px}
+  .lang-menu .code,.lang-menu summary .chev{display:none}
+  .theme-switch button{width:36px}
+  .cta{margin-left:2px;padding:0 14px}
+  .mobile-menu summary{width:40px;margin-left:0}
+  .cta .long{display:none}
+  .cta .short{display:inline}
 }
 
 main{padding-top:40px;padding-bottom:88px}
@@ -79,7 +110,7 @@ main>h1+h2,main>h1+.section-head{margin-top:8px}
 .meta{margin:4px 0 0;color:var(--muted);font-size:15px}
 .tag{display:inline-block;vertical-align:2px;margin-left:6px;padding:1px 7px;border:1px solid var(--line-strong);border-radius:4px;color:var(--ink);font-size:13px;font-weight:600;line-height:1.5}
 .state{font-weight:600;color:var(--ink)}
-.state.live,.state.won{background:var(--mark);padding:0 4px;border-radius:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.state.live,.state.won{background:var(--mark);color:var(--on-mark);padding:0 4px;border-radius:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .state.off{color:var(--off)}
 .state.done{color:var(--muted);font-weight:500}
 
@@ -118,9 +149,9 @@ label small{font-weight:400}
 input,textarea,select{display:block;width:100%;min-height:44px;margin:6px 0 0;padding:10px 12px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface);color:var(--ink);font:inherit;font-weight:400}
 input[type=checkbox]{display:inline;width:auto;min-height:0;margin:0 8px 0 0}
 textarea{min-height:120px;resize:vertical}
-input:focus,textarea:focus,select:focus{outline:none;border-color:var(--link);box-shadow:0 0 0 3px rgba(35,64,196,.18)}
-button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border:1px solid var(--ink);border-radius:var(--radius);background:var(--ink);color:#fff;font:inherit;font-weight:650;text-decoration:none;cursor:pointer;transition:background-color .12s,transform .06s}
-button:hover,.button:hover{background:#26394a;border-color:#26394a;color:#fff;text-decoration:none}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--link);box-shadow:0 0 0 3px var(--focus-ring)}
+button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border:1px solid var(--ink);border-radius:var(--radius);background:var(--ink);color:var(--on-ink);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;transition:background-color .12s,transform .06s}
+button:hover,.button:hover{background:var(--ink-hover);border-color:var(--ink-hover);color:var(--on-ink);text-decoration:none}
 button:active,.button:active{transform:translateY(1px)}
 .button.secondary,form.quiet button{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
 .button.secondary:hover,form.quiet button:hover{background:var(--ground);color:var(--ink);border-color:var(--line-strong)}
