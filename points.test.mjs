@@ -36,8 +36,8 @@ test('approved submissions earn points once; rejected ones earn none', async () 
     assert.equal((await t.post(ADMIN, `/reviews/${bad}`, { decision: 'reject', reason: 'scam' })).status, 303);
     assert.equal(total(t.db, ALICE), 10);
     const mine = await (await t.get(ALICE, '/mine')).text();
-    assert.match(mine, /Points: 10/);
-    assert.match(mine, /\+10 · Approved opportunity: Good drop/);
+    assert.match(mine, /<dt>Points<\/dt><dd>10<\/dd>/);
+    assert.match(mine, /<td>Approved opportunity: Good drop<\/td><td class="num plus">\+10</);
   } finally { await t.close(); }
 });
 
@@ -62,7 +62,7 @@ test('admins adjust points with a reason; members cannot', async () => {
     assert.equal((await t.post(ADMIN, '/points', { member: ALICE, amount: '-5', reason: 'Correction' })).status, 303);
     assert.equal(total(t.db, ALICE), 20);
     const page = await (await t.get(ADMIN, '/points')).text();
-    assert.match(page, /alice · 100000000000000001 · 20 points/);
+    assert.match(page, /<td>alice<\/td><td>100000000000000001<\/td><td class="num">20</);
     assert.match(page, /Hosted &lt;b&gt;AMA&lt;\/b&gt;/);
     assert.match(page, /href="\/points"/, 'admins see Points in the menu');
     assert.doesNotMatch(await (await t.get(ALICE, '/mine')).text(), /href="\/points"/);
@@ -77,7 +77,7 @@ test('raffles can require a minimum of points and a Discord role, checked at ent
     assert.equal((await t.post(ADMIN, '/raffles', { ...base, role_id: 'OG' })).status, 400);
     const path = (await t.post(ADMIN, '/raffles', { ...base, min_points: '20', role_id: ROLE, role_name: 'OG' })).headers.get('location');
     const page = await (await t.get(BOB, path)).text();
-    assert.match(page, /To enter: at least 20 points and the &quot;OG&quot; role/);
+    assert.match(page, /You need at least 20 points and the &quot;OG&quot; role/);
     assert.match(page, /You have 0 of the 20 points needed/);
     assert.doesNotMatch(page, /Join raffle/);
     assert.equal((await t.post(BOB, `${path}/enter`)).status, 403);
@@ -104,9 +104,9 @@ test('the Mine page gathers wallet, points, raffles, wins, mints and submissions
   try {
     const empty = await (await t.get(ALICE, '/mine')).text();
     assert.match(empty, /<h1>Mine<\/h1>/);
-    assert.match(empty, /href="\/mine">Mine</);
+    assert.match(empty, /href="\/mine" aria-current="page">Mine</);
     assert.match(empty, /Verify a wallet/);
-    assert.match(empty, /No wins yet/);
+    assert.match(empty, /<dt>Wins<\/dt><dd>0<\/dd>/);
     await t.post(ADMIN, '/mints', { project: 'RISETRONAUTS', phase: 'WL', starts: witaIn(24 * HOUR), price: '0.01 ETH' });
     const won = (await t.post(ADMIN, '/raffles', { title: 'Won raffle', prize: '1 WL', winners: '1', closes: witaIn(HOUR) })).headers.get('location');
     const open = (await t.post(ADMIN, '/raffles', { title: 'Still open', prize: '1 WL', winners: '1', closes: witaIn(5 * HOUR) })).headers.get('location');
@@ -116,12 +116,12 @@ test('the Mine page gathers wallet, points, raffles, wins, mints and submissions
     t.db.prepare('UPDATE members SET wallet=? WHERE id=?').run('0x' + 'a'.repeat(40), ALICE);
     await t.submit(ALICE, 'My airdrop tip');
     const mine = await (await t.get(ALICE, '/mine')).text();
-    assert.match(mine, /Verified: <code>0xa{40}/);
-    assert.match(mine, /Won raffle<\/a> · #1 · Prize: 1 WL/);
-    assert.match(mine, /Still open<\/a> · Open · Closes/);
-    assert.match(mine, /Won raffle<\/a> · You won/);
-    assert.match(mine, /RISETRONAUTS · WL/);
-    assert.match(mine, /My airdrop tip · pending/);
+    assert.match(mine, /<code title="0xa{40}">0xaaaa…aaaa<\/code>/);
+    assert.match(mine, /Won raffle<\/a><\/h3><p class="meta"><span class="state won">Winner #1<\/span><\/p><dl class="facts"><div><dt>Prize<\/dt><dd>1 WL/);
+    assert.match(mine, /Still open<\/a><\/h3><p class="meta"><span class="state live">Open<\/span>, closes/);
+    assert.match(mine, /Won raffle<\/a><\/h3><p class="meta"><span class="state won">You won/);
+    assert.match(mine, /RISETRONAUTS<\/a> <span class="tag">WL</);
+    assert.match(mine, /<td>My airdrop tip<\/td><td>pending<\/td>/);
     assert.doesNotMatch(await (await t.get(BOB, '/mine')).text(), /Won raffle|My airdrop tip/, 'each member sees only their own');
   } finally { await t.close(); }
 });

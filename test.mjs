@@ -46,8 +46,8 @@ test('member submits, admin reviews, member tracks tasks, evidence retained', as
   try {
     app.db.prepare('INSERT INTO members (id, role) VALUES (?, ?)').run('member', 'member');
     assert.equal((await post(request, '/submissions', 'member', { title: 'Testnet', source: 'https://x.com/project/status/1', project: 'Example', x_url: 'https://x.com/project', deadline: '2030-01-01', tasks: 'Visit site\nComplete quest' })).status, 303);
-    assert.match(await (await request('/mine', 'member')).text(), /Testnet · pending/);
-    assert.doesNotMatch(await (await request('/mine', 'admin')).text(), /Testnet · pending/);
+    assert.match(await (await request('/mine', 'member')).text(), /<td>Testnet<\/td><td>pending<\/td>/);
+    assert.doesNotMatch(await (await request('/mine', 'admin')).text(), /<td>Testnet<\/td><td>pending<\/td>/);
     assert.match(await (await request('/reviews', 'admin')).text(), /Testnet/);
     assert.equal((await post(request, '/reviews/1', 'member', { decision: 'approve' })).status, 403);
     assert.equal((await post(request, '/reviews/1', 'admin', { decision: 'approve', reason: 'Source confirmed' })).status, 303);

@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
-import { escape, validUrl, validDeadline, onHost, link, field, form, redirect, send, page } from './lib/http.mjs';
+import { escape, validUrl, validDeadline, onHost, link, field, form, redirect, send, page, sendFont, rows, facts, sectionHead, externalLink } from './lib/http.mjs';
 import { verify, pack, cookie } from './lib/session.mjs';
 import { authorizeUrl, exchangeCode, fetchProfile, fetchGuildMember, snowflake } from './lib/discord.mjs';
 import { needsRecheck, memberRow, overrides, applyDiscordCheck } from './lib/access.mjs';
@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, base), path = url.pathname;
+      if (path === '/fonts/schibsted-grotesk.woff2' && req.method === 'GET') return sendFont(res);
       const cookies = Object.fromEntries((req.headers.cookie || '').split(';').map(x => x.trim().split('=')));
       const session = verify(cookies.radar_session, secret);
       const user = testMode && req.socket.remoteAddress?.includes('127.0.0.1') && req.headers['x-test-user'] ? String(req.headers['x-test-user']) : session?.id;
@@ -54,7 +55,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
       const recheck = needsRecheck(member);
       const active = member && !recheck ? member : null;
       const admin = active?.role === 'admin';
-      const view = (title, body) => page(title, body, { signedIn: Boolean(active), admin });
+      const view = (title, body, heading) => page(title, body, { signedIn: Boolean(active), admin, path, heading });
       const post = req.method === 'POST';
       if (path === '/login' && !post) {
         const next = safeNext(url.searchParams.get('next'));
@@ -92,7 +93,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         if (req.headers.origin !== origin && !testMode) return send(res, 403, view('Forbidden', '<p>Invalid origin.</p>'));
         res.setHeader('set-cookie', cookie('radar_session', '', { maxAge: 0, secure })); return redirect(res, '/');
       }
-      if (path === '/' && !active) return send(res, 200, view('ThreeLabs', '<p>Members only. Log in with the Discord account you use in the threelabx server.</p><p><a href="/login">Login with Discord</a></p>'));
+      if (path === '/' && !active) return send(res, 200, view('ThreeLabs', '<div class="welcome"><p class="lede">Mint times, raffles and project notes for the threelabx Discord. Members only.</p><p>Log in with the Discord account you use in the server. Access follows your member role in the server.</p><a class="button" href="/login">Log in with Discord</a></div>', 'The threelabx members\' site'));
       if (!user) return send(res, 401, view('Login required', '<a href="/login">Login with Discord</a>'));
       if (row?.blocked) return send(res, 403, view('Access blocked', '<p>Your access was removed by an admin.</p>'));
       if (!member) return send(res, 403, view('Access pending', pending(user)));
@@ -107,7 +108,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
       }
       if (path === '/' && !post) {
         const nextMints = mints.upcomingMints(db, 5), open = raffles.openRaffles(db).slice(0, 5), news = projects.latestUpdates(db, 5);
-        return send(res, 200, view('ThreeLabs', `<h2>Next mints</h2>${nextMints.map(mints.mintCard).join('') || '<p>No mints scheduled.</p>'}<p><a href="/mints">Full mint schedule</a></p><h2>Raffles</h2>${open.map(raffles.raffleCard).join('') || '<p>No open raffles right now.</p>'}<p><a href="/raffles">All raffles</a></p><h2>Latest updates</h2>${news.map(u => projects.updateCard(u)).join('') || '<p>No updates yet.</p>'}<p><a href="/updates">All updates</a></p>`));
+        return send(res, 200, view('ThreeLabs', `${sectionHead('Next mints', '/mints', 'Full schedule')}${rows(nextMints.map(x => mints.mintCard(x)), 'No mints scheduled.')}${sectionHead('Open raffles', '/raffles', 'All raffles')}${rows(open.map(r => raffles.raffleCard(r)), 'No open raffles right now.')}${sectionHead('Latest updates', '/updates', 'All updates')}${news.map(u => projects.updateCard(u)).join('') || '<p class="empty">No updates yet.</p>'}`, 'Coming up'));
       }
       const ctx = { req, res, url, path, post, data, user, admin, db, view, origin };
       for (const feature of features) if (await feature.handle(ctx)) return;
@@ -145,15 +146,16 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
       if (path === '/opportunities') {
         const params = new URL(req.url, base).searchParams, category = params.get('category') || '', before = params.get('before') || '';
         if (category && !['Airdrop','NFT','Testnet','Other'].includes(category) || !validDeadline(before)) return send(res, 400, view('Invalid filter', ''));
-        const rows = db.prepare(`SELECT o.id,s.title,s.deadline,s.category,p.name,p.status,s.source FROM opportunities o JOIN submissions s ON s.id=o.submission_id JOIN projects p ON p.id=o.project_id WHERE (?='' OR s.category=?) AND (?='' OR s.deadline<>'' AND s.deadline<=?) ORDER BY s.deadline='',s.deadline,o.id DESC`).all(category,category,before,before);
-        return send(res, 200, view('Opportunities', '<form method="get"><label>Category<select name="category"><option value="">All</option><option>Airdrop</option><option>NFT</option><option>Testnet</option><option>Other</option></select></label>' + field('before', 'Deadline on or before', 'date') + '<button>Filter</button></form>' + (rows.map(x => `<article><h2><a href="/opportunities/${x.id}">${escape(x.title)}</a></h2><p>${escape(x.name)} · ${escape(x.category || 'Other')} · ${escape(x.status)} · Deadline: ${escape(x.deadline || 'Unknown')}</p>${link(x.source)}</article>`).join('') || '<p>No reviewed opportunities yet.</p>')));
+        const list = db.prepare(`SELECT o.id,s.title,s.deadline,s.category,p.name,p.status,s.source FROM opportunities o JOIN submissions s ON s.id=o.submission_id JOIN projects p ON p.id=o.project_id WHERE (?='' OR s.category=?) AND (?='' OR s.deadline<>'' AND s.deadline<=?) ORDER BY s.deadline='',s.deadline,o.id DESC`).all(category,category,before,before);
+        return send(res, 200, view('Opportunities', '<form method="get"><label>Category<select name="category"><option value="">All</option><option>Airdrop</option><option>NFT</option><option>Testnet</option><option>Other</option></select></label>' + field('before', 'Deadline on or before', 'date') + '<button>Filter</button></form>' + rows(list.map(x => `<li class="row plain"><div><h3><a href="/opportunities/${x.id}">${escape(x.title)}</a> <span class="tag">${escape(x.category || 'Other')}</span></h3>${facts([['Project', escape(x.name)], ['Status', escape(x.status)], ['Deadline', escape(x.deadline || 'Unknown')], ['Source', link(x.source)]])}</div></li>`), 'No reviewed opportunities yet.')));
       }
       m = path.match(/^\/opportunities\/(\d+)$/);
       if (m && !post) {
         const x = db.prepare('SELECT o.id,s.title,s.source,s.deadline,s.tasks,s.category,s.x_url,s.discord_url,s.website_url,s.marketplace_url,s.created_at,p.id project_id,p.name,p.status FROM opportunities o JOIN submissions s ON s.id=o.submission_id JOIN projects p ON p.id=o.project_id WHERE o.id=?').get(Number(m[1])); if (!x) return send(res, 404, view('Not found', ''));
         const tasks = x.tasks.split('\n').map(t => t.trim()).filter(Boolean);
         const progress = db.prepare('SELECT task_number,status FROM task_progress WHERE member_id=? AND opportunity_id=?').all(user, x.id);
-        return send(res, 200, view(x.title, `<p><a href="/projects/${x.project_id}">${escape(x.name)}</a> · ${escape(x.status)} · ${escape(x.category || 'Other')} · Deadline ${escape(x.deadline || 'Unknown')} · ${link(x.source)}</p><p>${extraLinks(x)}</p><p>${ruleChecks(x)} · Submitted: ${escape(x.created_at)}</p>${tasks.map((t, i) => { const done = progress.find(p => p.task_number === i)?.status === 'done'; return `<article>${escape(t)} · ${done ? 'done' : 'todo'}${form(`/tasks/${x.id}/${i}`, `<input type="hidden" name="status" value="${done ? 'todo' : 'done'}">`, done ? 'Reset' : 'Mark done')}</article>`; }).join('')}`));
+        const ext = [['X', x.x_url], ['Discord', x.discord_url], ['Website', x.website_url], ['Marketplace', x.marketplace_url]].map(([k, u]) => [k, externalLink(u, 'Open')]);
+        return send(res, 200, view(x.title, `${facts([['Project', `<a href="/projects/${x.project_id}">${escape(x.name)}</a>`], ['Status', escape(x.status)], ['Category', escape(x.category || 'Other')], ['Deadline', escape(x.deadline || 'Unknown')], ['Official source', link(x.source)], ...ext], true)}<p class="fine">${ruleChecks(x).split(' · ').join('. ')}. Submitted ${escape(x.created_at)} UTC.</p>${tasks.length ? '<h2>Tasks</h2>' : ''}${rows(tasks.map((t, i) => { const done = progress.find(p => p.task_number === i)?.status === 'done'; return `<li class="row plain"><div><p>${escape(t)}</p><p class="meta">${done ? '<span class="state done">done</span>' : '<span class="state">todo</span>'}</p>${form(`/tasks/${x.id}/${i}`, `<input type="hidden" name="status" value="${done ? 'todo' : 'done'}">`, done ? 'Reset' : 'Mark done').replace('<form ', `<form class="${done ? 'quiet' : ''}" `)}</div></li>`; }), '')}`));
       }
       m = path.match(/^\/tasks\/(\d+)\/(\d+)$/);
       if (m && post) {

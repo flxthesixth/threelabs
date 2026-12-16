@@ -46,22 +46,24 @@ test('admins schedule mints; members see them in WITA with a calendar file', asy
     assert.equal(created.status, 303);
     assert.equal(t.db.prepare('SELECT starts_at FROM mints').get().starts_at, '2030-01-10T12:00:00.000Z');
     const list = await (await t.get(ALICE, '/mints')).text();
-    assert.match(list, /RISETRONAUTS · WL/);
-    assert.match(list, /10 Jan 2030, 20:00 WITA/);
+    assert.match(list, /RISETRONAUTS<\/a> <span class="tag">WL</);
+    assert.match(list, /datetime="2030-01-10T12:00:00.000Z"><span class="d">10<\/span><span class="m">Jan<\/span><span class="t">20:00</, 'start shown in WITA');
+    assert.match(list, /Times are WITA/);
     assert.doesNotMatch(list, /Add mint/);
     assert.match(await (await t.get(ADMIN, '/mints')).text(), /Add mint/);
     const detail = await (await t.get(ALICE, created.headers.get('location'))).text();
     assert.match(detail, /Bring &lt;b&gt;gas&lt;\/b&gt;/);
     assert.match(detail, /mint\.example\/rise/);
+    assert.match(detail, /10 Jan 2030, 20:00 WITA/);
     const ics = await t.get(ALICE, `${created.headers.get('location')}.ics`);
     assert.match(ics.headers.get('content-type'), /text\/calendar/);
     const body = await ics.text();
     assert.match(body, /DTSTART:20300110T120000Z/);
     assert.match(body, /SUMMARY:RISETRONAUTS WL mint/);
     assert.match(body, /TRIGGER:-PT1H/);
-    assert.match(await (await t.get(ALICE, '/')).text(), /RISETRONAUTS · WL/, 'dashboard shows next mints');
+    assert.match(await (await t.get(ALICE, '/')).text(), /RISETRONAUTS<\/a> <span class="tag">WL</, 'dashboard shows next mints');
     assert.equal((await t.post(ADMIN, `${created.headers.get('location')}/cancel`)).status, 303);
-    assert.doesNotMatch(await (await t.get(ALICE, '/mints')).text(), /RISETRONAUTS · WL/);
+    assert.doesNotMatch(await (await t.get(ALICE, '/mints')).text(), /RISETRONAUTS<\/a>/);
     assert.match(await (await t.get(ALICE, '/mints?past=1')).text(), /Cancelled/);
   } finally { await t.close(); }
 });
@@ -77,7 +79,7 @@ test('project pages carry info and an update feed only admins can post to', asyn
     assert.equal((await t.post(ADMIN, `/projects/${id}/info`, { description: 'Updated', website_url: 'not a url' })).status, 400);
     const page = await (await t.get(ALICE, `/projects/${id}`)).text();
     assert.match(page, /Holder platform/);
-    assert.match(page, /Chain: RISE/);
+    assert.match(page, /<dt>Chain<\/dt><dd>RISE<\/dd>/);
     assert.match(page, /Mint date set/);
     assert.doesNotMatch(page, /<script>soon/);
     assert.doesNotMatch(page, /Post update/);
@@ -168,5 +170,18 @@ test('mint and raffle reminders post 24h and 1h ahead, once each, with an option
     assert.equal(await run('2030-01-01T22:40:00Z'), 1);
     assert.match(posts.at(-1).content, /Raffle drawn: Drop/);
     assert.equal(await run('2030-01-01T22:50:00Z'), 0);
+  } finally { await t.close(); }
+});
+
+test('the site font is served to visitors from the site itself, and pages allow only that font source', async () => {
+  const t = await setup();
+  try {
+    const font = await t.get('', '/fonts/schibsted-grotesk.woff2');
+    assert.equal(font.status, 200);
+    assert.equal(font.headers.get('content-type'), 'font/woff2');
+    assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString(), 'wOF2');
+    const home = await t.get('', '/');
+    assert.match(home.headers.get('content-security-policy'), /font-src 'self'/);
+    assert.match(await home.text(), /Log in with Discord/);
   } finally { await t.close(); }
 });

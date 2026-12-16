@@ -1,9 +1,10 @@
-import { escape, validUrl, link, field, form, input, textarea, select, paragraphs, externalLink, send, redirect } from '../lib/http.mjs';
+import { escape, validUrl, link, field, form, input, textarea, select, paragraphs, externalLink, send, redirect, rows, facts, stateTag } from '../lib/http.mjs';
 import { addColumns, audit } from '../lib/db.mjs';
-import { formatWita } from '../lib/time.mjs';
-import { upcomingMints } from './mints.mjs';
+import { formatWita, when, dateWita } from '../lib/time.mjs';
+import { upcomingMints, mintCard } from './mints.mjs';
 
 const RISK = ['needs review', 'verified', 'high risk'];
+const STATUS_TONE = { 'high risk': 'off' };
 const optionalUrl = x => !x || validUrl(x);
 
 export function schema(db) {
@@ -13,7 +14,7 @@ export function schema(db) {
 
 export const latestUpdates = (db, limit = 5) => db.prepare('SELECT u.*, p.name project FROM project_updates u JOIN projects p ON p.id=u.project_id ORDER BY u.id DESC LIMIT ?').all(limit);
 
-export const updateCard = (u, admin = false) => `<article><h2>${escape(u.title)}</h2><p><a href="/projects/${u.project_id}">${escape(u.project)}</a> · ${escape(u.created_at)} UTC${u.link ? ` · ${externalLink(u.link, 'Link')}` : ''}</p>${paragraphs(u.body)}${admin ? form(`/updates/${u.id}/delete`, '', 'Delete update') : ''}</article>`;
+export const updateCard = (u, admin = false) => `<article class="note"><h3>${escape(u.title)}</h3><p class="meta"><a href="/projects/${u.project_id}">${escape(u.project)}</a>, ${escape(dateWita(u.created_at))}${u.link ? `. ${externalLink(u.link, 'Read more')}` : ''}</p>${paragraphs(u.body)}${admin ? form(`/updates/${u.id}/delete`, '', 'Delete update').replace('<form ', '<form class="quiet" ') : ''}</article>`;
 
 const infoFields = (x = {}) => textarea('description', 'Description', x.description) + input('chain', 'Chain', { value: x.chain }) + input('website_url', 'Website URL', { type: 'url', value: x.website_url }) + input('x_url', 'X account URL', { type: 'url', value: x.x_url }) + input('discord_url', 'Discord invite URL', { type: 'url', value: x.discord_url });
 const validInfo = d => (d.description || '').length <= 3000 && (d.chain || '').length <= 40 && optionalUrl(d.website_url) && optionalUrl(d.x_url) && optionalUrl(d.discord_url);
@@ -21,9 +22,9 @@ const validInfo = d => (d.description || '').length <= 3000 && (d.chain || '').l
 export async function handle({ req, res, url, path, post, data, user, admin, db, view }) {
   if (path === '/projects' && !post) {
     const q = (url.searchParams.get('q') || '').slice(0, 100), status = url.searchParams.get('status') || '';
-    const rows = db.prepare(`SELECT * FROM projects WHERE (name LIKE ? OR x_url LIKE ?) AND (?='' OR status=?) ORDER BY name`).all(`%${q}%`, `%${q}%`, status, status);
+    const list = db.prepare(`SELECT * FROM projects WHERE (name LIKE ? OR x_url LIKE ?) AND (?='' OR status=?) ORDER BY name`).all(`%${q}%`, `%${q}%`, status, status);
     const add = admin ? form('/projects', field('name', 'New project name', 'text', true) + infoFields(), 'Add project') : '';
-    send(res, 200, view('Projects', '<form method="get" action="/projects"><label>Project / X account<input name="q" value="' + escape(q) + '"></label><label>Status<select name="status"><option value="">All</option><option>needs review</option><option>verified</option><option>high risk</option></select></label><button>Filter</button></form>' + (rows.map(x => `<article><a href="/projects/${x.id}">${escape(x.name)}</a> · ${escape(x.status)}${x.chain ? ` · ${escape(x.chain)}` : ''} · ${link(x.x_url)}</article>`).join('') || '<p>No matching projects.</p>') + add));
+    send(res, 200, view('Projects', '<form method="get" action="/projects"><label>Project / X account<input name="q" value="' + escape(q) + '"></label><label>Status<select name="status"><option value="">All</option><option>needs review</option><option>verified</option><option>high risk</option></select></label><button>Filter</button></form>' + rows(list.map(x => `<li class="row plain"><div><h3><a href="/projects/${x.id}">${escape(x.name)}</a></h3><p class="meta">${stateTag(x.status, STATUS_TONE[x.status])}${x.chain ? `, ${escape(x.chain)}` : ''}${x.x_url ? `. ${externalLink(x.x_url, 'X account')}` : ''}</p></div></li>`), 'No matching projects.') + add));
     return true;
   }
   if (path === '/projects' && post) {
@@ -36,7 +37,7 @@ export async function handle({ req, res, url, path, post, data, user, admin, db,
     redirect(res, `/projects/${created.lastInsertRowid}`); return true;
   }
   if (path === '/updates' && !post) {
-    send(res, 200, view('Updates', latestUpdates(db, 50).map(u => updateCard(u)).join('') || '<p>No updates yet.</p>')); return true;
+    send(res, 200, view('Updates', latestUpdates(db, 50).map(u => updateCard(u)).join('') || '<p class="empty">No updates yet.</p>')); return true;
   }
   let m = path.match(/^\/projects\/(\d+)$/);
   if (m && !post) {
@@ -44,9 +45,9 @@ export async function handle({ req, res, url, path, post, data, user, admin, db,
     const evidence = db.prepare('SELECT * FROM evidence WHERE project_id=? ORDER BY id DESC').all(x.id);
     const updates = db.prepare("SELECT u.*, ? project FROM project_updates u WHERE project_id=? ORDER BY id DESC").all(x.name, x.id);
     const mints = upcomingMints(db, 50).filter(i => i.project_id === x.id);
-    const links = [externalLink(x.website_url, 'Website'), externalLink(x.x_url, 'X'), externalLink(x.discord_url, 'Discord')].filter(Boolean).join(' · ');
+    const links = [externalLink(x.website_url, 'Website'), externalLink(x.x_url, 'X'), externalLink(x.discord_url, 'Discord')].filter(Boolean).map(a => a.replace('<a ', '<a class="button secondary" ')).join('');
     const adminForms = admin ? '<h2>Admin</h2>' + form(`/projects/${x.id}/updates`, input('title', 'Update title', { required: true }) + textarea('body', 'Update text') + input('link', 'Link (optional)', { type: 'url' }), 'Post update') + form(`/projects/${x.id}/info`, infoFields(x), 'Save project info') + form(`/projects/${x.id}`, select('status', 'Status', RISK, x.status) + field('source', 'Evidence URL', 'url', true) + field('note', 'Reason', 'text', true) + field('x_url', 'X account URL', 'url'), 'Record review') : '';
-    send(res, 200, view(x.name, `${paragraphs(x.description)}<p>${x.chain ? `Chain: ${escape(x.chain)} · ` : ''}Status: ${escape(x.status)} · Checked: ${escape(x.checked_at)}${links ? ` · ${links}` : ''}</p>${escape(x.notes) ? `<p>${escape(x.notes)}</p>` : ''}${mints.length ? '<h2>Upcoming mints</h2>' + mints.map(i => `<article><a href="/mints/${i.id}">${escape(i.phase)}</a> · ${formatWita(i.starts_at)}${i.price ? ` · ${escape(i.price)}` : ''}</article>`).join('') : ''}<h2>Updates</h2>${updates.map(u => updateCard(u, admin)).join('') || '<p>No updates yet.</p>'}<h2>Evidence history</h2>${evidence.map(e => `<article>${escape(e.checked_at)} · ${escape(e.note)} · ${link(e.source)}</article>`).join('')}${adminForms}`));
+    send(res, 200, view(x.name, `<p class="meta">${stateTag(x.status, STATUS_TONE[x.status])}, checked ${escape(dateWita(x.checked_at))}</p>${facts([['Chain', escape(x.chain)]])}${paragraphs(x.description)}${escape(x.notes) ? `<p>${escape(x.notes)}</p>` : ''}${links ? `<div class="actions">${links}</div>` : ''}${mints.length ? '<h2>Upcoming mints</h2>' + rows(mints.map(i => mintCard(i)), '') : ''}<h2>Updates</h2>${updates.map(u => updateCard(u, admin)).join('') || '<p class="empty">No updates yet.</p>'}<h2>Evidence history</h2>${evidence.length ? `<div class="table-wrap"><table><thead><tr><th>Checked (UTC)</th><th>Note</th><th>Source</th></tr></thead><tbody>${evidence.map(e => `<tr><td>${escape(e.checked_at)}</td><td>${escape(e.note)}</td><td>${link(e.source)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No evidence recorded yet.</p>'}${adminForms}`));
     return true;
   }
   if (m && post) {

@@ -42,6 +42,12 @@ Every points change is a row in the `points` table with a reason, so totals can 
 
 When creating a raffle, admins can set a minimum number of points and a required Discord role (role ID, plus an optional name to show members). Both are checked when a member joins and again at the draw; entrants who no longer meet them are skipped, and the verification file lists only the entrants who were drawn from. Roles are read from Discord at each login (and at the daily re-check for members who got in by role), including for admins and manual members when `DISCORD_GUILD_ID` is set, so a member who just got a role should log out and back in.
 
+## Look and feel
+
+All pages share one stylesheet, `theme.css`, inlined into each page. The design is a schedule: a light ground, dark slate text, cobalt links, and a yellow highlighter mark kept for what is live, joined or won. Mints and raffles are listed as rows led by their date (in WITA); details sit beside the date as label and value pairs, and ledgers are plain tables.
+
+The typeface is Schibsted Grotesk, served by the site itself from `public/fonts/` (SIL Open Font License, text in `public/fonts/OFL.txt`), so pages load no outside resources and the content security policy only adds `font-src 'self'`.
+
 ## Run locally
 
 Requires Node.js 22+ for built-in SQLite. Run `npm ci` once to install the two signature libraries (`@noble/curves` and `@noble/hashes`, pinned in `package-lock.json`). Set `SESSION_SECRET`, `ORIGIN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `ADMIN_DISCORD_IDS` in your environment, plus `DISCORD_GUILD_ID` and `DISCORD_MEMBER_ROLE_IDS` (comma-separated) for automatic access. Set `DB_PATH` and `PORT` to override their defaults. Register `ORIGIN/callback` as a Discord OAuth redirect URI and serve the app behind HTTPS. Never commit environment values or the SQLite database. Existing databases are upgraded in place on start: whitelisted members are kept as manual members.

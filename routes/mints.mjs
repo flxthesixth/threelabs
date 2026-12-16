@@ -1,6 +1,6 @@
-import { escape, validUrl, form, input, textarea, select, paragraphs, externalLink, send, sendFile, redirect } from '../lib/http.mjs';
+import { escape, validUrl, form, input, textarea, select, paragraphs, externalLink, send, sendFile, redirect, rows, facts, stateTag } from '../lib/http.mjs';
 import { audit, projectId } from '../lib/db.mjs';
-import { parseWita, toWitaInput, formatWita } from '../lib/time.mjs';
+import { parseWita, toWitaInput, formatWita, timeWita, when } from '../lib/time.mjs';
 import { icsEvent } from '../lib/ics.mjs';
 
 export const PHASES = ['GTD', 'WL', 'FCFS', 'Public', 'Other'];
@@ -23,7 +23,12 @@ function state(x, now = new Date().toISOString()) {
   return 'Started';
 }
 
-export const mintCard = x => `<article><h2><a href="/mints/${x.id}">${escape(x.project)} · ${escape(x.phase)}</a></h2><p>${state(x)} · ${formatWita(x.starts_at)}${x.ends_at ? ` until ${formatWita(x.ends_at)}` : ''}${x.price ? ` · Price ${escape(x.price)}` : ''}${x.supply ? ` · Supply ${escape(x.supply)}` : ''}${x.chain || x.project_chain ? ` · ${escape(x.chain || x.project_chain)}` : ''}</p></article>`;
+const TONE = { 'Live now': 'live', Started: 'live', Cancelled: 'off', Ended: 'done' };
+const stateOf = x => { const text = state(x); return stateTag(text, TONE[text]); };
+const chainOf = x => x.chain || x.project_chain;
+
+// One row of the schedule: the start date carries the row; the end time, price, supply and chain sit beside it.
+export const mintCard = x => `<li class="row">${when(x.starts_at)}<div><h3><a href="/mints/${x.id}">${escape(x.project)}</a> <span class="tag">${escape(x.phase)}</span></h3><p class="meta">${stateOf(x)}${x.ends_at ? `, ends ${toWitaInput(x.ends_at).slice(0, 10) === toWitaInput(x.starts_at).slice(0, 10) ? timeWita(x.ends_at) : formatWita(x.ends_at)}` : ''}</p>${facts([['Price', escape(x.price)], ['Supply', escape(x.supply)], ['Chain', escape(chainOf(x))]])}</div></li>`;
 
 const mintFields = (x = {}) => input('project', 'Project', { required: true, value: x.project }) + select('phase', 'Phase', PHASES, x.phase || 'WL') + input('starts', 'Starts (WITA)', { type: 'datetime-local', required: true, value: toWitaInput(x.starts_at) }) + input('ends', 'Ends (WITA, optional)', { type: 'datetime-local', value: toWitaInput(x.ends_at) }) + input('price', 'Price', { value: x.price, hint: 'e.g. 0.01 ETH or Free' }) + input('supply', 'Supply', { value: x.supply }) + input('chain', 'Chain', { value: x.chain }) + input('mint_url', 'Mint page URL', { type: 'url', value: x.mint_url }) + textarea('notes', 'Notes', x.notes);
 
@@ -38,10 +43,10 @@ function parseMint(d) {
 export async function handle({ res, url, path, post, data, user, admin, db, view, origin }) {
   if (path === '/mints' && !post) {
     const past = url.searchParams.get('past') === '1', now = new Date().toISOString();
-    const rows = past ? db.prepare(`${SELECT} WHERE m.status='cancelled' OR NOT ${ACTIVE} ORDER BY m.starts_at DESC LIMIT 100`).all(now, dayBefore(now)) : upcomingMints(db, 200, now);
-    const toggle = past ? '<p><a href="/mints">Show upcoming mints</a></p>' : '<p>All times are WITA (UTC+8). <a href="/mints?past=1">Show past mints</a></p>';
+    const list = past ? db.prepare(`${SELECT} WHERE m.status='cancelled' OR NOT ${ACTIVE} ORDER BY m.starts_at DESC LIMIT 100`).all(now, dayBefore(now)) : upcomingMints(db, 200, now);
+    const toggle = past ? '<p><a href="/mints">Back to upcoming mints</a></p>' : '<p>Times are WITA (UTC+8). <a href="/mints?past=1">Past mints</a></p>';
     const add = admin && !past ? '<h2>Add mint</h2>' + form('/mints', mintFields(), 'Add mint') : '';
-    send(res, 200, view(past ? 'Past mints' : 'Mint schedule', toggle + (rows.map(mintCard).join('') || '<p>No mints scheduled.</p>') + add)); return true;
+    send(res, 200, view(past ? 'Past mints' : 'Mint schedule', toggle + rows(list.map(x => mintCard(x)), 'No mints scheduled.') + add)); return true;
   }
   if (path === '/mints' && post) {
     if (!admin) return send(res, 403, view('Forbidden', '')), true;
@@ -60,7 +65,8 @@ export async function handle({ res, url, path, post, data, user, admin, db, view
   if (m && !post) {
     const x = db.prepare(`${SELECT} WHERE m.id=?`).get(Number(m[1])); if (!x) return send(res, 404, view('Not found', '')), true;
     const adminForms = admin ? '<h2>Edit</h2>' + form(`/mints/${x.id}`, mintFields(x), 'Save mint') + (x.status === 'cancelled' ? '' : form(`/mints/${x.id}/cancel`, '', 'Cancel this mint')) : '';
-    send(res, 200, view(`${x.project} · ${x.phase}`, `<p>${state(x)} · ${formatWita(x.starts_at)}${x.ends_at ? ` until ${formatWita(x.ends_at)}` : ''}</p><p>${[x.price && `Price: ${escape(x.price)}`, x.supply && `Supply: ${escape(x.supply)}`, (x.chain || x.project_chain) && `Chain: ${escape(x.chain || x.project_chain)}`].filter(Boolean).join(' · ')}</p>${paragraphs(x.notes)}<p><a href="/projects/${x.project_id}">About ${escape(x.project)}</a>${x.mint_url ? ` · ${externalLink(x.mint_url, 'Mint page')}` : ''}${x.status === 'cancelled' ? '' : ` · <a href="/mints/${x.id}.ics">Add to calendar</a>`}</p><p><small>Always check the mint link against the project's official accounts before connecting a wallet.</small></p>${adminForms}`));
+    const actions = [x.mint_url && x.status !== 'cancelled' ? externalLink(x.mint_url, 'Open mint page').replace('<a ', '<a class="button" ') : '', x.status === 'cancelled' ? '' : `<a class="button secondary" href="/mints/${x.id}.ics">Add to calendar</a>`].filter(Boolean).join('');
+    send(res, 200, view(`${x.project} ${x.phase} mint`, `<p class="meta">${stateOf(x)}</p>${facts([['Starts', formatWita(x.starts_at)], ['Ends', x.ends_at ? formatWita(x.ends_at) : ''], ['Price', escape(x.price)], ['Supply', escape(x.supply)], ['Chain', escape(chainOf(x))]], true)}${actions ? `<div class="actions">${actions}</div>` : ''}${paragraphs(x.notes)}<p><a href="/projects/${x.project_id}">About ${escape(x.project)}</a></p><p class="fine">Always check the mint link against the project's official accounts before connecting a wallet.</p>${adminForms}`));
     return true;
   }
   if (m && post) {

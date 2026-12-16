@@ -28,10 +28,10 @@ export async function handle({ res, path, post, data, user, db, view, url, origi
     const current = verifiedWallet(db, user), next = safeNext(url.searchParams.get('next'));
     const verifiedAt = current ? db.prepare('SELECT wallet_verified_at FROM members WHERE id=?').get(user).wallet_verified_at : '';
     const body = (current
-      ? `<p>Verified wallet: <code>${escape(current)}</code> · since ${escape(verifiedAt.slice(0, 10))}</p>${form('/wallet/remove', '', 'Remove wallet')}<p><small>Removing it also takes you out of open raffles that need a wallet.</small></p><h2>Use a different wallet</h2>`
+      ? `<p class="meta">Verified since ${escape(verifiedAt.slice(0, 10))}</p><p><code>${escape(current)}</code></p><div class="actions">${form('/wallet/remove', '', 'Remove wallet').replace('<form ', '<form class="quiet" ')}</div><p class="fine">Removing it also takes you out of open raffles that need a wallet.</p><h2>Use a different wallet</h2>`
       : `<p>Prove you own an EVM wallet by signing a short message. Signing is free, sends no transaction, and gives the site no access to your funds. Raffles that pay out to a wallet use this verified wallet.</p>`)
-      + form('/wallet/challenge', hidden('next', next) + input('address', 'Wallet address (0x...)', { required: true }).replace('<input ', '<input id="address" ') + '<button type="button" id="connect-wallet" data-needs-wallet hidden>Connect browser wallet</button>', 'Get message to sign')
-      + `<p id="wallet-status"><small>One wallet per member, and each wallet can belong to one member.</small></p>${script}`;
+      + form('/wallet/challenge', hidden('next', next) + input('address', 'Wallet address (0x...)', { required: true }).replace('<input ', '<input id="address" ') + '<button type="button" class="button secondary" id="connect-wallet" data-needs-wallet hidden>Connect browser wallet</button>', 'Get message to sign')
+      + `<p id="wallet-status" class="fine">One wallet per member, and each wallet can belong to one member.</p>${script}`;
     send(res, 200, view('Wallet', body), { scripts: true }); return true;
   }
   if (path === '/wallet/challenge' && post) {
@@ -39,8 +39,8 @@ export async function handle({ res, path, post, data, user, db, view, url, origi
     if (!validAddress(address)) return send(res, 400, view('Invalid wallet', '<p>Enter an EVM address that starts with 0x and has 40 hex characters.</p><p><a href="/wallet">Back</a></p>')), true;
     const { nonce, message } = createChallenge(db, { memberId: user, address, origin });
     const signer = message.split('\n')[1];
-    const body = `<p>Sign this exact message with <code>${escape(signer)}</code> within ${CHALLENGE_MINUTES} minutes.</p><pre id="message" style="white-space:pre-wrap">${escape(message)}</pre>`
-      + form('/wallet/verify', hidden('nonce', nonce) + hidden('next', safeNext(data.next)) + `<button type="button" id="sign-message" data-address="${escape(signer)}" data-needs-wallet hidden>Sign with browser wallet</button>` + '<label>Signature (0x..., from your wallet)<textarea id="signature" name="signature" required></textarea></label>', 'Verify wallet')
+    const body = `<p>Sign this exact message with <code>${escape(signer)}</code> within ${CHALLENGE_MINUTES} minutes.</p><pre id="message">${escape(message)}</pre>`
+      + form('/wallet/verify', hidden('nonce', nonce) + hidden('next', safeNext(data.next)) + `<button type="button" class="button secondary" id="sign-message" data-address="${escape(signer)}" data-needs-wallet hidden>Sign with browser wallet</button>` + '<label>Signature (0x..., from your wallet)<textarea id="signature" name="signature" required></textarea></label>', 'Verify wallet')
       + `<p id="wallet-status"></p>${script}`;
     send(res, 200, view('Sign to verify', body), { scripts: true }); return true;
   }

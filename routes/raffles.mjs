@@ -1,6 +1,6 @@
-import { escape, form, input, textarea, checkbox, paragraphs, send, sendFile, redirect } from '../lib/http.mjs';
+import { escape, form, input, textarea, checkbox, paragraphs, send, sendFile, redirect, rows, facts, stateTag } from '../lib/http.mjs';
 import { addColumns, audit, projectId } from '../lib/db.mjs';
-import { parseWita, formatWita } from '../lib/time.mjs';
+import { parseWita, formatWita, when, timeWita } from '../lib/time.mjs';
 import { newSeed, seedHash, drawWinners } from '../lib/raffle.mjs';
 import { verifiedWallet } from '../lib/wallet.mjs';
 import { requirementText, missingRequirements } from '../lib/points.mjs';
@@ -25,7 +25,12 @@ export function phase(r, now = new Date().toISOString()) {
 
 export const openRaffles = (db, now = new Date().toISOString()) => db.prepare(`${SELECT} WHERE r.status='open' AND r.closes_at > ? ORDER BY r.closes_at`).all(now);
 
-export const raffleCard = r => `<article><h2><a href="/raffles/${r.id}">${escape(r.title)}</a></h2><p>${phase(r)} · Prize: ${escape(r.prize)} · ${r.winner_count} winner${r.winner_count === 1 ? '' : 's'} · ${r.entries} entr${r.entries === 1 ? 'y' : 'ies'} · Closes ${formatWita(r.closes_at)}${r.project ? ` · ${escape(r.project)}` : ''}</p></article>`;
+const TONE = { Open: 'live', Cancelled: 'off', Drawn: 'done' };
+const phaseTag = (r, now) => { const text = phase(r, now); return stateTag(text, TONE[text]); };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// One row: the closing date carries the row (an open raffle is about when it closes), prize and counts beside it.
+export const raffleCard = r => `<li class="row">${when(r.closes_at)}<div><h3><a href="/raffles/${r.id}">${escape(r.title)}</a></h3><p class="meta">${phaseTag(r)}${r.status === 'open' ? `, closes ${timeWita(r.closes_at)}` : ''}</p>${facts([['Prize', escape(r.prize)], ['Winners', r.winner_count], ['Entries', r.entries], ['Project', escape(r.project)]])}</div></li>`;
 
 // Entrants who are no longer members (left, lost the role, or blocked), or who no longer meet the raffle's
 // points or role requirement, are not drawn.
@@ -40,7 +45,7 @@ export async function handle({ res, path, post, data, user, admin, db, view }) {
   if (path === '/raffles' && !post) {
     const live = db.prepare(`${SELECT} WHERE r.status='open' ORDER BY r.closes_at`).all();
     const done = db.prepare(`${SELECT} WHERE r.status<>'open' ORDER BY r.id DESC LIMIT 30`).all();
-    send(res, 200, view('Raffles', (live.map(raffleCard).join('') || '<p>No open raffles right now.</p>') + (done.length ? '<h2>Past raffles</h2>' + done.map(raffleCard).join('') : '') + (admin ? createForm() : ''))); return true;
+    send(res, 200, view('Raffles', rows(live.map(r => raffleCard(r)), 'No open raffles right now.') + (done.length ? '<h2>Past raffles</h2>' + rows(done.map(r => raffleCard(r)), '') : '') + (admin ? createForm() : ''))); return true;
   }
   if (path === '/raffles' && post) {
     if (!admin) return send(res, 403, view('Forbidden', '')), true;
@@ -63,7 +68,7 @@ export async function handle({ res, path, post, data, user, admin, db, view }) {
     const mine = db.prepare('SELECT * FROM raffle_entries WHERE raffle_id=? AND member_id=?').get(r.id, user);
     const needs = requirementText(r), missing = missingRequirements(db, r, user), wallet = r.needs_wallet ? verifiedWallet(db, user) : '';
     let entry = '';
-    if (isOpen && mine) entry = `<p>You're in${mine.wallet ? ` with wallet <code>${escape(mine.wallet)}</code>` : ''}.</p>${r.needs_wallet ? '<p><small>To use another wallet, <a href="/wallet">verify it on your wallet page</a>; your open entries follow it.</small></p>' : ''}${missing.length ? `<p>${missing.map(escape).join(' ')} You will be skipped at the draw unless that changes.</p>` : ''}${form(`/raffles/${r.id}/leave`, '', 'Leave raffle')}`;
+    if (isOpen && mine) entry = `<p><span class="state won">You're in</span>${mine.wallet ? ` with wallet <code>${escape(mine.wallet)}</code>` : ''}.</p>${r.needs_wallet ? '<p class="fine">To use another wallet, <a href="/wallet">verify it on your wallet page</a>; your open entries follow it.</p>' : ''}${missing.length ? `<p>${missing.map(escape).join(' ')} You will be skipped at the draw unless that changes.</p>` : ''}${form(`/raffles/${r.id}/leave`, '', 'Leave raffle').replace('<form ', '<form class="quiet" ')}`;
     else if (isOpen && missing.length) entry = `<p>${missing.map(escape).join(' ')}</p>`;
     else if (isOpen && r.needs_wallet && !wallet) entry = `<p>This raffle needs a verified wallet. <a href="/wallet?next=/raffles/${r.id}">Verify your wallet</a>, then come back to join.</p>`;
     else if (isOpen) entry = form(`/raffles/${r.id}/enter`, wallet ? `<p>You join with your verified wallet <code>${escape(wallet)}</code>.</p>` : '', 'Join raffle');
@@ -71,10 +76,10 @@ export async function handle({ res, path, post, data, user, admin, db, view }) {
     let result = '';
     if (r.status === 'drawn') {
       const winners = winnersOf(db, r.id);
-      result = `<h2>Winners</h2>${winners.map(w => `<article>#${w.rank} · ${who(w)}${w.member_id === user ? ' · that is you!' : ''}</article>`).join('') || '<p>No eligible entries, so nobody won.</p>'}<p>Drawn ${formatWita(r.drawn_at)}. Seed: <code>${escape(r.seed)}</code> · <a href="/raffles/${r.id}/verify.json">Verification data</a></p>`;
+      result = `<h2>Winners</h2>${winners.length ? `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th>Member</th></tr></thead><tbody>${winners.map(w => `<tr><td class="num">${w.rank}</td><td>${w.member_id === user ? `<span class="state won">${who(w)}, that is you</span>` : who(w)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No eligible entries, so nobody won.</p>'}<p class="fine">Drawn ${formatWita(r.drawn_at)}. Seed <code>${escape(r.seed)}</code>. <a href="/raffles/${r.id}/verify.json">Verification data</a></p>`;
     }
     const adminTools = admin ? '<h2>Admin</h2>' + (r.status === 'open' && now >= r.closes_at ? form(`/raffles/${r.id}/draw`, '', 'Draw winners') : '') + (r.status === 'open' ? form(`/raffles/${r.id}/cancel`, '', 'Cancel raffle') : '') + (r.status === 'drawn' ? `<p><a href="/raffles/${r.id}/winners.csv">Download winners with wallets (CSV)</a></p>` : '') : '';
-    send(res, 200, view(r.title, `<p>${phase(r, now)} · Prize: ${escape(r.prize)} · ${r.winner_count} winner${r.winner_count === 1 ? '' : 's'} · ${r.entries} entr${r.entries === 1 ? 'y' : 'ies'}${r.project ? ` · <a href="/projects/${r.project_id}">${escape(r.project)}</a>` : ''}</p><p>Opens ${formatWita(r.opens_at)} · Closes ${formatWita(r.closes_at)}</p>${needs || r.needs_wallet ? `<p>To enter: ${[needs, r.needs_wallet ? 'a verified wallet' : ''].filter(Boolean).map(escape).join(' and ')}. Points and role are checked when you join and again at the draw.</p>` : ''}${paragraphs(r.description)}${entry}${result}<p><small>Fair draw: the result is fixed by a secret seed whose fingerprint was published when this raffle was created: <code>${escape(r.seed_hash)}</code>. The seed is revealed after the draw so anyone can check it. Entrants who are no longer members at draw time are skipped.</small></p>${adminTools}`));
+    send(res, 200, view(r.title, `<p class="meta">${phaseTag(r, now)}</p>${facts([['Prize', escape(r.prize)], ['Winners', r.winner_count], ['Entries', r.entries], ['Closes', formatWita(r.closes_at)]], true)}<p class="meta">Opens ${formatWita(r.opens_at)}${r.project ? `. Project: <a href="/projects/${r.project_id}">${escape(r.project)}</a>` : ''}</p>${paragraphs(r.description)}${entry || needs || r.needs_wallet ? `<div class="panel">${needs || r.needs_wallet ? `<h2>To enter</h2><p>You need ${escape(needs && r.needs_wallet ? `${needs}, plus a verified wallet` : needs || 'a verified wallet')}. Points and role are checked when you join and again at the draw.</p>` : ''}${entry}</div>` : ''}${result}<p class="fine">Fair draw: the result is fixed by a secret seed whose fingerprint was published when this raffle was created: <code>${escape(r.seed_hash)}</code>. The seed is revealed after the draw so anyone can check it. Entrants who are no longer members at draw time are skipped.</p>${adminTools}`));
     return true;
   }
   if (action === 'enter' && post) {

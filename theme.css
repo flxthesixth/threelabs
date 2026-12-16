@@ -1,0 +1,124 @@
+/* ThreeLabs: a members' schedule. Light ground, slate ink, cobalt links, and a highlighter mark only for what is live or won. */
+@font-face{font-family:"Schibsted Grotesk";src:url(/fonts/schibsted-grotesk.woff2) format("woff2");font-weight:400 900;font-style:normal;font-display:swap}
+:root{color-scheme:light;--ground:#edefea;--surface:#fff;--ink:#142028;--muted:#59656c;--line:#d2d7d0;--line-strong:#a9b1aa;--link:#2340c4;--link-hover:#16298a;--mark:#f3dd4c;--live:#0f6b48;--off:#9a3b12;--radius:8px;--measure:68ch}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;background:var(--ground);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"tnum" 1}
+a{color:var(--link);text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}
+a:hover{color:var(--link-hover);text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--link);outline-offset:2px;border-radius:2px}
+p{margin:0 0 14px;max-width:var(--measure)}
+code{font:14px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+small{font-size:14px;color:var(--muted)}
+
+/* Header: name and account on one line, sections on the next, the current one underlined. */
+.site-header{background:var(--surface);border-bottom:1px solid var(--line)}
+.site-header .bar,.site-header nav,main{max-width:920px;margin:0 auto;padding-left:24px;padding-right:24px}
+.site-header .bar{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px}
+.brand{color:var(--ink);font-weight:800;font-size:20px;letter-spacing:-.01em;text-decoration:none}
+.brand:hover{color:var(--ink);text-decoration:none}
+.site-header form{margin:0;padding:0;border:0;background:none;max-width:none}
+.site-header form button{min-height:40px;padding:6px 2px;border:0;background:none;color:var(--muted);font:inherit;font-size:15px;font-weight:500;cursor:pointer;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line-strong)}
+.site-header form button:hover{background:none;color:var(--ink)}
+.site-header nav{display:flex;gap:4px 22px;overflow-x:auto;scrollbar-width:none}
+.site-header nav::-webkit-scrollbar{display:none}
+.site-header nav a{display:inline-flex;align-items:center;min-height:44px;color:var(--muted);font-size:15px;font-weight:500;text-decoration:none;white-space:nowrap;border-bottom:3px solid transparent}
+.site-header nav a:hover{color:var(--ink);border-bottom-color:var(--line-strong)}
+.site-header nav a[aria-current=page]{color:var(--ink);font-weight:700;border-bottom-color:var(--ink)}
+.site-header nav .admin{margin-left:auto}
+.site-header nav .admin~.admin{margin-left:0}
+
+main{padding-top:40px;padding-bottom:88px}
+h1{margin:0 0 24px;font-size:clamp(30px,4.6vw,44px);line-height:1.08;font-weight:800;letter-spacing:-.02em;text-wrap:balance;max-width:22ch}
+h2{margin:48px 0 14px;font-size:22px;line-height:1.25;font-weight:750;letter-spacing:-.01em}
+h3{margin:0;font-size:19px;line-height:1.3;font-weight:700}
+h3 a{color:var(--ink);text-decoration:none}
+h3 a:hover{color:var(--link);text-decoration:underline}
+main>h1+h2,main>h1+.section-head{margin-top:8px}
+.lede{font-size:19px;line-height:1.5;max-width:52ch}
+.section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:48px 0 12px}
+.section-head h2{margin:0}
+.section-head a{font-size:15px;white-space:nowrap}
+.empty{color:var(--muted)}
+
+/* Schedule rows: the date carries the row, facts sit beside it. Rows are divided by rules, not boxed. */
+.rows{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:72px 1fr;gap:4px 20px;padding:18px 0;border-bottom:1px solid var(--line)}
+.row.plain{grid-template-columns:1fr}
+.row>div{min-width:0}
+.when{display:flex;flex-direction:column;align-items:flex-start;line-height:1.1;padding-top:2px}
+.when .d{font-size:30px;font-weight:800;letter-spacing:-.02em}
+.when .m{font-size:14px;font-weight:600;color:var(--muted);margin-top:2px}
+.when .t{font-size:14px;color:var(--muted);margin-top:6px}
+.meta{margin:4px 0 0;color:var(--muted);font-size:15px}
+.tag{display:inline-block;vertical-align:2px;margin-left:6px;padding:1px 7px;border:1px solid var(--line-strong);border-radius:4px;color:var(--ink);font-size:13px;font-weight:600;line-height:1.5}
+.state{font-weight:600;color:var(--ink)}
+.state.live,.state.won{background:var(--mark);padding:0 4px;border-radius:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.state.off{color:var(--off)}
+.state.done{color:var(--muted);font-weight:500}
+
+/* Facts: label over value, in a wrapping line. */
+.facts{display:flex;flex-wrap:wrap;gap:8px 28px;margin:10px 0 0}
+.facts div{min-width:0}
+.facts dt{font-size:13px;color:var(--muted)}
+.facts dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.facts.large{gap:16px 40px;margin:0 0 8px;padding:20px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.facts.large dd{font-size:22px;font-weight:750;letter-spacing:-.01em}
+.facts.large dd code{font-size:15px;font-weight:500}
+
+/* Tables for ledgers and admin lists. */
+.table-wrap{overflow-x:auto;margin:0 0 8px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-weight:600;font-size:13px;color:var(--muted);padding:8px 16px 8px 0;border-bottom:1px solid var(--line-strong)}
+td{padding:11px 16px 11px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td.num,th.num{text-align:right;white-space:nowrap}
+td.num{font-weight:600}
+td.plus{color:var(--live)}
+td.minus{color:var(--off)}
+
+/* Generic records (admin pages and notes). */
+article{padding:18px 0;border-bottom:1px solid var(--line)}
+main>article:first-of-type,h2+article,form+article{border-top:1px solid var(--line)}
+article>p:last-child{margin-bottom:0}
+article.note .meta{margin-bottom:10px}
+
+/* Forms sit on a white panel; one button style, dark slate, with a quieter secondary. */
+main form{margin:16px 0;padding:22px;background:var(--surface);border:1px solid var(--line);border-radius:12px;max-width:640px}
+article form,.panel form,.actions form{margin:12px 0 0;padding:0;background:none;border:0;border-radius:0}
+label{display:block;margin:0 0 16px;font-size:15px;font-weight:600}
+label small{font-weight:400}
+input,textarea,select{display:block;width:100%;min-height:44px;margin:6px 0 0;padding:10px 12px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface);color:var(--ink);font:inherit;font-weight:400}
+input[type=checkbox]{display:inline;width:auto;min-height:0;margin:0 8px 0 0}
+textarea{min-height:120px;resize:vertical}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--link);box-shadow:0 0 0 3px rgba(35,64,196,.18)}
+button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border:1px solid var(--ink);border-radius:var(--radius);background:var(--ink);color:#fff;font:inherit;font-weight:650;text-decoration:none;cursor:pointer;transition:background-color .12s,transform .06s}
+button:hover,.button:hover{background:#26394a;border-color:#26394a;color:#fff;text-decoration:none}
+button:active,.button:active{transform:translateY(1px)}
+.button.secondary,form.quiet button{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
+.button.secondary:hover,form.quiet button:hover{background:var(--ground);color:var(--ink);border-color:var(--line-strong)}
+main>form button+button{margin-left:8px}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin:20px 0}
+.actions form{margin:0}
+.panel{margin:20px 0;padding:20px 22px;background:var(--surface);border:1px solid var(--line);border-radius:12px;max-width:640px}
+.panel>:last-child{margin-bottom:0}
+.panel h2{margin:0 0 10px;font-size:19px}
+.fine{font-size:14px;color:var(--muted);max-width:var(--measure)}
+
+/* Signed-out home. */
+.welcome .button{margin-top:6px}
+
+@media(max-width:640px){
+  .site-header .bar,.site-header nav,main{padding-left:16px;padding-right:16px}
+  .site-header nav{gap:4px 18px}
+  .site-header nav .admin{margin-left:0}
+  main{padding-top:28px}
+  .row{grid-template-columns:56px 1fr;gap:4px 14px}
+  .when .d{font-size:26px}
+  main form{padding:18px 16px}
+  .facts{gap:8px 22px}
+  .facts.large dd{font-size:19px}
+  .actions .button,.actions button{flex:1 1 auto}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+[hidden]{display:none!important}
+pre{margin:0 0 16px;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);font:14px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;max-width:640px}

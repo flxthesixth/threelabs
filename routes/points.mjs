@@ -22,7 +22,7 @@ export async function handle({ res, path, post, data, user, admin, db, view }) {
   const name = x => escape(x.username || x.id);
   send(res, 200, view('Points', '<p>Members get points automatically when an opportunity they submitted is approved. Use this form for anything else, such as hosting an event; enter a negative number to take points away.</p>'
     + form('/points', input('member', 'Member Discord ID', { required: true }) + input('amount', 'Points', { type: 'number', required: true }) + input('reason', 'Reason', { required: true, hint: 'shown to the member' }), 'Save points')
-    + '<h2>Totals</h2>' + (totals.map(x => `<article>${name(x)} · ${escape(x.id)} · ${x.total} points</article>`).join('') || '<p>No members yet.</p>')
-    + '<h2>Latest changes</h2>' + (recent.map(x => `<article>${escape(x.username || x.member_id)} · ${x.amount > 0 ? '+' : ''}${x.amount} · ${escape(x.reason)} · ${escape(x.created_at)} UTC</article>`).join('') || '<p>No points given yet.</p>')));
+    + '<h2>Totals</h2>' + (totals.length ? `<div class="table-wrap"><table><thead><tr><th>Member</th><th>Discord ID</th><th class="num">Points</th></tr></thead><tbody>${totals.map(x => `<tr><td>${name(x)}</td><td>${escape(x.id)}</td><td class="num">${x.total}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No members yet.</p>')
+    + '<h2>Latest changes</h2>' + (recent.length ? `<div class="table-wrap"><table><thead><tr><th>When (UTC)</th><th>Member</th><th>Reason</th><th class="num">Points</th></tr></thead><tbody>${recent.map(x => `<tr><td>${escape(x.created_at)}</td><td>${escape(x.username || x.member_id)}</td><td>${escape(x.reason)}</td><td class="num ${x.amount > 0 ? 'plus' : 'minus'}">${x.amount > 0 ? '+' : ''}${x.amount}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No points given yet.</p>')));
   return true;
 }
