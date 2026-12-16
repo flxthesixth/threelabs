@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
+import { dashboard } from './routes/home.mjs';
 import { escape, validUrl, validDeadline, onHost, link, field, form, redirect, send, page, sendFont, rows, facts, sectionHead, externalLink } from './lib/http.mjs';
 import { verify, pack, cookie } from './lib/session.mjs';
 import { authorizeUrl, exchangeCode, fetchProfile, fetchGuildMember, snowflake } from './lib/discord.mjs';
@@ -107,8 +108,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         data = Object.fromEntries(new URLSearchParams(body));
       }
       if (path === '/' && !post) {
-        const nextMints = mints.upcomingMints(db, 5), open = raffles.openRaffles(db).slice(0, 5), news = projects.latestUpdates(db, 5);
-        return send(res, 200, view('ThreeLabs', `${sectionHead('Next mints', '/mints', 'Full schedule')}${rows(nextMints.map(x => mints.mintCard(x)), 'No mints scheduled.')}${sectionHead('Open raffles', '/raffles', 'All raffles')}${rows(open.map(r => raffles.raffleCard(r)), 'No open raffles right now.')}${sectionHead('Latest updates', '/updates', 'All updates')}${news.map(u => projects.updateCard(u)).join('') || '<p class="empty">No updates yet.</p>'}`, 'Coming up'));
+        return send(res, 200, view('ThreeLabs', dashboard(db, user), 'Coming up'));
       }
       const ctx = { req, res, url, path, post, data, user, admin, db, view, origin };
       for (const feature of features) if (await feature.handle(ctx)) return;

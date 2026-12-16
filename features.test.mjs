@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createApp } from './app.mjs';
-import { parseWita, toWitaInput, formatWita } from './lib/time.mjs';
+import { parseWita, toWitaInput, formatWita, soonWita, todayWita } from './lib/time.mjs';
 import { drawWinners, seedHash } from './lib/raffle.mjs';
 import { sendEventReminders, dueEvents } from './reminders.mjs';
 
@@ -183,5 +183,53 @@ test('the site font is served to visitors from the site itself, and pages allow 
     const home = await t.get('', '/');
     assert.match(home.headers.get('content-security-policy'), /font-src 'self'/);
     assert.match(await home.text(), /Log in with Discord/);
+  } finally { await t.close(); }
+});
+
+test('soonWita says today or tomorrow in WITA', () => {
+  const now = '2026-12-16T02:00:00.000Z'; // 10:00 WITA, Wednesday 16 Dec
+  assert.equal(soonWita('2026-12-16T12:00:00.000Z', now), 'Today, 20:00');
+  assert.equal(soonWita('2026-12-16T17:00:00.000Z', now), 'Tomorrow, 01:00', 'past midnight WITA is tomorrow');
+  assert.equal(soonWita('2026-12-18T06:00:00.000Z', now), 'Fri 18 Dec, 14:00');
+  assert.equal(todayWita(now), 'Wednesday 16 December');
+});
+
+test('the dashboard shows the member, what is live, the schedule, raffles and updates', async () => {
+  const t = await setup();
+  try {
+    await t.post(ADMIN, '/mints', { project: 'Live Proj', phase: 'FCFS', starts: witaIn(-HOUR), ends: witaIn(2 * HOUR) });
+    await t.post(ADMIN, '/mints', { project: 'Later Proj', phase: 'WL', starts: witaIn(30 * HOUR) });
+    const raffle = await t.post(ADMIN, '/raffles', { title: 'Closing raffle', prize: '3 WL', winners: '1', closes: witaIn(3 * HOUR) });
+    t.db.prepare('UPDATE members SET wallet=? WHERE id=?').run('0x' + 'a'.repeat(40), ALICE);
+    assert.equal((await t.post(ALICE, `${raffle.headers.get('location')}/enter`)).status, 303);
+    const home = await (await t.get(ALICE, '/')).text();
+    assert.match(home, /<h1>Coming up<\/h1>/);
+    assert.match(home, /All times are WITA/);
+    assert.match(home, /<dt>Wallet<\/dt><dd><a href="\/wallet">Verified<\/a>/);
+    assert.match(home, /<dt>Open raffles you are in<\/dt><dd><a href="\/mine">1 of 1<\/a>/);
+    assert.match(home, /<dt>Next mint<\/dt><dd><a href="\/mints\/\d+">Later Proj<\/a>/);
+    assert.match(home, /Right now/);
+    assert.match(home, /Live now<\/span> <a href="\/mints\/\d+">Live Proj FCFS mint<\/a>/);
+    assert.match(home, /Closing raffle<\/a> closes (today|tomorrow) at \d\d:\d\d\. You're in\./);
+    assert.match(home, /Live Proj FCFS mint<\/a> until (today|tomorrow) at \d\d:\d\d/);
+    assert.match(home, /class="side-col"/);
+    assert.match(await (await t.get(BOB, '/')).text(), /<dt>Wallet<\/dt><dd><a href="\/wallet">Not verified<\/a>/);
+  } finally { await t.close(); }
+});
+
+test('the header: sections in one row, Admin menu only for admins, Mine as the main button, and a menu for small screens', async () => {
+  const t = await setup();
+  try {
+    const member = await (await t.get(ALICE, '/mints')).text();
+    assert.match(member, /<nav class="sections" aria-label="Sections"><a href="\/mints" aria-current="page">Mints<\/a>/);
+    assert.match(member, /<a class="cta" href="\/mine">Mine<\/a>/);
+    assert.match(member, /<details class="mobile-menu">/);
+    assert.doesNotMatch(member, /<summary[^>]*>Admin|href="\/reviews"/);
+    const admin = await (await t.get(ADMIN, '/members')).text();
+    assert.match(admin, /<details class="menu"><summary class="here">Admin/);
+    assert.match(admin, /<a href="\/members" aria-current="page"><strong>Members<\/strong>/);
+    const visitor = await (await t.get('', '/')).text();
+    assert.match(visitor, /<a class="cta" href="\/login">Log in with Discord<\/a>/);
+    assert.doesNotMatch(visitor, /class="sections"/);
   } finally { await t.close(); }
 });

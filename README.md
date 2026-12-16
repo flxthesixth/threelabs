@@ -46,6 +46,8 @@ When creating a raffle, admins can set a minimum number of points and a required
 
 All pages share one stylesheet, `theme.css`, inlined into each page. The design is a schedule: a light ground, dark slate text, cobalt links, and a yellow highlighter mark kept for what is live, joined or won. Mints and raffles are listed as rows led by their date (in WITA); details sit beside the date as label and value pairs, and ledgers are plain tables.
 
+The header is one sticky row: the site name, the member sections, an Admin menu for admins, then Submit, Log out and a dark Mine button. Below 1060px wide the sections fold into a menu button. Both menus use `<details>`, so they work without scripts. The member home is a dashboard: points, wallet and raffle entries at the top, a "Right now" list when a mint is live or a raffle closes within a day, then the mint schedule beside open raffles and the latest updates.
+
 The typeface is Schibsted Grotesk, served by the site itself from `public/fonts/` (SIL Open Font License, text in `public/fonts/OFL.txt`), so pages load no outside resources and the content security policy only adds `font-src 'self'`.
 
 ## Run locally
