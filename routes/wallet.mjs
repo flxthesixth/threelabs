@@ -47,13 +47,13 @@ export async function handle({ res, path, post, data, user, db, view, url, origi
       : `<p>${t('Prove you own an EVM wallet by signing a short message. Signing is free, sends no transaction, and gives the site no access to your funds. Raffles that pay out to a wallet use this verified wallet.')}</p>`)
       + addressStep('/wallet/challenge', hidden('next', next))
       + `${statusLine(t('One wallet per member, and each wallet can belong to one member.'), 'fine')}${script}`;
-    send(res, 200, view(t('Wallet'), body), { scripts: true }); return true;
+    send(res, 200, view(t('Wallet'), body)); return true;
   }
   if (path === '/wallet/challenge' && post) {
     const address = (data.address || '').trim();
     if (!validAddress(address)) return send(res, 400, view(t('Invalid wallet'), `<p>${t('Enter an EVM address that starts with 0x and has 40 hex characters.')}</p><p><a href="/wallet">${t('Back')}</a></p>`)), true;
     const { nonce, message } = createChallenge(db, { memberId: user, address, origin });
-    send(res, 200, view(t('Sign to verify'), signStep('/wallet/verify', { nonce, message, extra: hidden('next', safeNext(data.next)) })), { scripts: true }); return true;
+    send(res, 200, view(t('Sign to verify'), signStep('/wallet/verify', { nonce, message, extra: hidden('next', safeNext(data.next)) }))); return true;
   }
   if (path === '/wallet/verify' && post) {
     const result = verifyChallenge(db, { memberId: user, nonce: data.nonce, signature: data.signature, origin });

@@ -52,8 +52,8 @@ test('a member verifies a wallet by signing a one-time message', async () => {
   const t = await setup();
   try {
     const page = await t.get(ALICE, '/wallet');
-    assert.match(page.headers.get('content-security-policy'), /script-src 'self'/, 'the wallet page may load the site\'s own script');
-    assert.doesNotMatch((await t.get(ALICE, '/mine')).headers.get('content-security-policy'), /script-src/, 'other pages run no scripts');
+    assert.match(page.headers.get('content-security-policy'), /script-src 'self'/, "the wallet page may load the site's own script");
+    assert.match((await t.get(ALICE, '/mine')).headers.get('content-security-policy'), /script-src 'self'/, 'every page may load the site\'s own scripts (tz.js)');
     assert.match(await (await t.get(ALICE, '/wallet.js')).text(), /personal_sign/);
     assert.equal((await t.post(ALICE, '/wallet/challenge', { address: '0x123' })).status, 400);
 

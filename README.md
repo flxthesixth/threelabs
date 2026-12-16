@@ -1,4 +1,4 @@
-# ThreeLabs
+# THREELABX
 
 The members-only site for the threelabx community. Members log in with Discord and get:
 
@@ -36,7 +36,7 @@ On `/wallet` a member enters or connects a wallet and gets a short message to si
 
 - The page has a **Connect browser wallet** / **Sign with browser wallet** button for MetaMask, Rabby, OKX and other injected wallets. On a phone, open the site in the wallet app's own browser. Without a browser wallet, a signature made elsewhere can be pasted in.
 - One wallet per member, and a wallet can belong to only one member. Verifying a new wallet moves the member's entries in open wallet raffles to it; removing the wallet takes them out of those raffles.
-- The wallet page is the only page that loads a script, and only the site's own `/wallet.js` (its Content-Security-Policy adds `script-src 'self'`).
+- Every page loads the site's own `/tz.js` (rewrites server-rendered WITA times to the visitor's device timezone); the wallet pages also load `/wallet.js`. Content-Security-Policy allows only `script-src 'self'` (no inline, no third-party).
 - Raffle entries made before this change keep their typed wallet; the winners CSV has a `wallet_verified` column to tell them apart.
 
 ## Genesis NFT access

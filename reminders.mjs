@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { formatWita } from './lib/time.mjs';
+import { formatWitaText as formatWita } from './lib/time.mjs';
 import { schema as watchlistSchema } from './lib/watchlist.mjs';
 
 const WEBHOOK = /^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[\w-]+$/;
@@ -105,7 +105,7 @@ export async function sendWatchlistDms(db, { botToken, origin, now = new Date(),
   let sent = 0, first = true;
   for (const e of dueEvents(db, now, origin).filter(x => x.kind === 'mint')) {
     const followers = db.prepare('SELECT w.member_id FROM watchlist w JOIN members m ON m.id=w.member_id AND m.blocked=0 WHERE w.project_id=? ORDER BY w.member_id').all(e.projectId).map(x => x.member_id);
-    const content = `${e.text(e.left)}\nYou get this because you follow ${e.project} on ThreeLabs. Unfollow: ${origin}/watchlist`.slice(0, 1900);
+    const content = `${e.text(e.left)}\nYou get this because you follow ${e.project} on THREELABX. Unfollow: ${origin}/watchlist`.slice(0, 1900);
     for (const memberId of followers) {
       if (logged(memberId, e)) continue;
       if (!first) await sleep(gapMs);

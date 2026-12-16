@@ -1,4 +1,4 @@
-/* ThreeLabs: a members' schedule. Light ground, slate ink, cobalt links, and a highlighter mark only for what is live or won.
+/* THREELABX: a members' schedule. Light ground, slate ink, cobalt links, and a highlighter mark only for what is live or won.
    Dark mode keeps the same restraint: a deep slate ground, soft ink, lighter cobalt, and the same yellow mark for live or won. */
 @font-face{font-family:"Schibsted Grotesk";src:url(/fonts/schibsted-grotesk.woff2) format("woff2");font-weight:400 900;font-style:normal;font-display:swap}
 :root{color-scheme:light;--ground:#edefea;--surface:#fff;--ink:#142028;--muted:#59656c;--line:#d2d7d0;--line-strong:#a9b1aa;--link:#2340c4;--link-hover:#16298a;--mark:#f3dd4c;--live:#0f6b48;--off:#9a3b12;--on-ink:#fff;--ink-hover:#26394a;--on-mark:#142028;--shadow:rgba(20,32,40,.13);--shadow-soft:rgba(20,32,40,.10);--focus-ring:rgba(35,64,196,.18);--radius:8px;--measure:68ch}

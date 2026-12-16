@@ -24,13 +24,13 @@ export async function handlePending({ res, path, post, data, user, username, db,
     const body = `<p>${t('Members get in with the threelabx member role in Discord, or by holding a {name}. To use the NFT, prove you own the wallet that holds it by signing a short message. Signing is free, sends no transaction, and gives the site no access to your funds.', { name })}</p>`
       + addressStep('/access/wallet/challenge')
       + `${statusLine(t('The wallet becomes your verified wallet on the site. Each wallet can belong to one member. Holding is checked again at least once a day; if the NFT leaves the wallet and you do not have the member role, access ends at the next check.'), 'fine')}<script src="/wallet.js" defer></script>`;
-    return send(res, 200, view(t('Join with the genesis NFT'), body), { scripts: true });
+    return send(res, 200, view(t('Join with the genesis NFT'), body));
   }
   if (path === '/access/wallet/challenge' && post) {
     const address = (data.address || '').trim();
     if (!validAddress(address)) return send(res, 400, view(t('Invalid wallet'), `<p>${t('Enter an EVM address that starts with 0x and has 40 hex characters.')}</p>${back()}`));
     const { nonce, message } = createChallenge(db, { memberId: user, address, origin });
-    return send(res, 200, view(t('Sign to verify'), signStep('/access/wallet/verify', { nonce, message })), { scripts: true });
+    return send(res, 200, view(t('Sign to verify'), signStep('/access/wallet/verify', { nonce, message })));
   }
   if (path === '/access/wallet/verify' && post) {
     const result = verifyChallenge(db, { memberId: user, nonce: data.nonce, signature: data.signature, origin });

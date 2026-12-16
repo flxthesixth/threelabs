@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createApp } from './app.mjs';
-import { parseWita, toWitaInput, formatWita, soonWita, todayWita } from './lib/time.mjs';
+import { parseWita, toWitaInput, formatWitaText as formatWita, soonWita, todayWita } from './lib/time.mjs';
 import { drawWinners, seedHash } from './lib/raffle.mjs';
 import { sendEventReminders, dueEvents } from './reminders.mjs';
 
@@ -23,7 +23,7 @@ async function setup() {
   for (const [id, username] of [[ALICE, 'alice'], [BOB, 'bob']]) app.db.prepare("INSERT INTO members(id,role,username) VALUES(?,'member',?)").run(id, username);
   const get = (user, path) => fetch(base + path, { redirect: 'manual', headers: { 'x-test-user': user } });
   const post = (user, path, data = {}) => fetch(base + path, { method: 'POST', redirect: 'manual', headers: { 'x-test-user': user, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(data) });
-  return { app, db: app.db, dir, get, post, close: async () => { await new Promise(r => app.close(r)); app.db.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { app, db: app.db, dir, base, get, post, close: async () => { await new Promise(r => app.close(r)); app.db.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test('WITA times convert to and from UTC', () => {
@@ -222,7 +222,7 @@ test('the header: sections in one row, Admin menu only for admins, Mine as the m
   try {
     const member = await (await t.get(ALICE, '/mints')).text();
     assert.match(member, /<nav class="sections" aria-label="Sections"><a href="\/mints" aria-current="page">Mints<\/a>/);
-    assert.match(member, /<a class="cta" href="\/mine">Mine<\/a>/);
+    assert.match(member, /<a class="cta" href="\/mine">Foto Profile Discord<\/a>/);
     assert.match(member, /<details class="mobile-menu">/);
     assert.doesNotMatch(member, /<summary[^>]*>Admin|href="\/reviews"/);
     const admin = await (await t.get(ADMIN, '/members')).text();
@@ -233,3 +233,37 @@ test('the header: sections in one row, Admin menu only for admins, Mine as the m
     assert.doesNotMatch(visitor, /class="sections"/);
   } finally { await t.close(); }
 });
+
+test('an admin can view as a member, toggle back, and a real member can never trigger it', async () => {
+  const t = await setup();
+  const withCookie = (user, path, cookie) => fetch(t.base + path, { redirect: 'manual', headers: { 'x-test-user': user, cookie } });
+  try {
+    // Before toggling: admin sees the Admin menu and the "View as member" link.
+    const before = await (await t.get(ADMIN, '/members')).text();
+    assert.match(before, /<summary class="here">Admin/);
+    assert.match(before, /action="\/admin\/view-as"/);
+    assert.match(before, />View as member</);
+
+    // Turn it on: a signed-in cookie is set, admin menu disappears, "Back to admin view" shows instead.
+    const on = await t.post(ADMIN, '/admin/view-as', { on: '1', next: '/members' });
+    assert.equal(on.status, 303);
+    const cookie = on.headers.get('set-cookie').split(';')[0];
+    assert.match(cookie, /^tl_viewas=1$/);
+
+    // /members is admin-only: with the cookie applied, a real admin now gets refused like any other member.
+    assert.equal((await withCookie(ADMIN, '/members', cookie)).status, 403);
+    const dashboard = await (await withCookie(ADMIN, '/', cookie)).text();
+    assert.doesNotMatch(dashboard, /<summary[^>]*>Admin/);
+    assert.match(dashboard, />Back to admin view</);
+
+    // Turn it off: admin access returns.
+    const off = await withCookie(ADMIN, '/admin/view-as', cookie);
+    const offCookie = (await fetch(t.base + '/admin/view-as', { method: 'POST', redirect: 'manual', headers: { 'x-test-user': ADMIN, cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ on: '0', next: '/members' }) })).headers.get('set-cookie');
+    assert.match(offCookie, /tl_viewas=;/);
+    assert.equal((await t.get(ADMIN, '/members')).status, 200);
+
+    // A real (non-admin) member can never flip this switch, with or without the cookie.
+    assert.equal((await t.post(ALICE, '/admin/view-as', { on: '1', next: '/' })).status, 403);
+  } finally { await t.close(); }
+});
+

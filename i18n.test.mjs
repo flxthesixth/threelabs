@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from './app.mjs';
 import { t, withPrefs, DICTIONARIES } from './lib/i18n.mjs';
-import { formatWita, soonWita, todayWita } from './lib/time.mjs';
+import { formatWitaText as formatWita, soonWita, todayWita } from './lib/time.mjs';
 import { reasonText } from './lib/points.mjs';
 
 const ID = DICTIONARIES.id;
@@ -160,7 +160,7 @@ test('pages follow the saved language and theme', async () => {
     assert.match(home, /Semua waktu dalam WITA/);
     assert.match(home, />Keluar</);
     assert.match(home, /aria-label="Bagian"/);
-    for (const word of ['Mint', 'Raffle', 'Peluang', 'Proyek', 'Kabar', 'Milikku']) assert.match(home, new RegExp(`>${word}<`));
+    for (const word of ['Mint', 'Raffle', 'Peluang', 'Proyek', 'Kabar', 'Foto Profile Discord']) assert.match(home, new RegExp(`>${word}<`));
     assert.doesNotMatch(home, />Log out</);
     const admin = await (await s.get('/members', { user: ADMIN, cookie: 'tl_lang=id' })).text();
     assert.match(admin, /Antrean tinjauan/);

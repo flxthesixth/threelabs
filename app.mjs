@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
@@ -22,6 +23,7 @@ import { t, withPrefs, LANGS, THEMES } from './lib/i18n.mjs';
 const features = [projects, mints, raffles, wallet, points, mine, watchlist];
 
 const extraLinks = x => `X: ${link(x.x_url)} · Discord: ${link(x.discord_url)} · ${t('Website')}: ${link(x.website_url)} · ${t('Marketplace')}: ${link(x.marketplace_url)}`;
+const tzScript = readFileSync(new URL('./public/tz.js', import.meta.url), 'utf8');
 const ruleChecks = x => `A: ${t('Source provided (identity unverified)')} · B: ${t('Identity: unverified')} · C: ${x.tasks?.trim() && x.deadline ? t('Tasks and deadline provided') : t('Tasks or deadline unverified')}`;
 const CATEGORIES = ['Airdrop', 'NFT', 'Testnet', 'Other'];
 const categoryOptions = (selected = '') => CATEGORIES.map(c => `<option value="${c}"${c === selected ? ' selected' : ''}>${t(c)}</option>`).join('');
@@ -70,6 +72,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
     try {
       const url = new URL(req.url, base), path = url.pathname;
       if (path === '/fonts/schibsted-grotesk.woff2' && req.method === 'GET') return sendFont(res);
+      if (path === '/tz.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' }); return res.end(tzScript); }
       const cookies = parseCookies(req);
       const session = verify(cookies.radar_session, secret);
       const user = testMode && req.socket.remoteAddress?.includes('127.0.0.1') && req.headers['x-test-user'] ? String(req.headers['x-test-user']) : session?.id;
@@ -77,9 +80,13 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
       const member = row && !row.blocked ? row : null;
       const recheck = needsRecheck(member);
       const active = member && !recheck ? member : null;
-      const admin = active?.role === 'admin';
+      const realAdmin = active?.role === 'admin';
+      // "View as member": a real admin can hide their own admin access for the rest of the session, without
+      // changing their stored role. The cookie only ever narrows access (never grants it), so it needs no signing.
+      const viewAsMember = realAdmin && cookies.tl_viewas === '1';
+      const admin = realAdmin && !viewAsMember;
       const post = req.method === 'POST';
-      const view = (title, body, heading) => page(title, body, { signedIn: Boolean(active), admin, path, heading, next: post ? path : path + url.search });
+      const view = (title, body, heading) => page(title, body, { signedIn: Boolean(active), admin, realAdmin, viewAsMember, path, heading, next: post ? path : path + url.search });
       // Language and light/dark choice: open to everyone (also before logging in), kept in a cookie for a year.
       const pref = path.match(/^\/prefs\/(lang|theme)$/);
       if (pref && post) {
@@ -137,7 +144,14 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         if (req.headers.origin !== origin && !testMode) return send(res, 403, view(t('Forbidden'), `<p>${t('Invalid origin.')}</p>`));
         res.setHeader('set-cookie', cookie('radar_session', '', { maxAge: 0, secure })); return redirect(res, '/');
       }
-      if (path === '/' && !active && !(user && !member && genesis)) return send(res, 200, view('ThreeLabs', `<div class="welcome"><p class="lede">${t('Mint times, raffles and project notes for the threelabx Discord. Members only.')}</p><p>${t('Log in with the Discord account you use in the server.')} ${genesis ? t('Access follows your member role in the server, or holding a {name}.', { name: escape(genesis.config.name) }) : t('Access follows your member role in the server.')}</p><a class="button" href="/login">${t('Log in with Discord')}</a></div>`, t("The threelabx members' site")));
+      if (path === '/admin/view-as' && post) {
+        if (!realAdmin) return send(res, 403, view(t('Forbidden'), ''));
+        if (req.headers.origin !== origin && !testMode) return send(res, 403, view(t('Forbidden'), `<p>${t('Invalid origin.')}</p>`));
+        const form = await readForm(req); if (typeof form === 'number') return send(res, form, view(form === 413 ? t('Too large') : t('Unsupported input'), ''));
+        res.setHeader('set-cookie', cookie('tl_viewas', form.on === '1' ? '1' : '', { maxAge: form.on === '1' ? SESSION_DAYS * 86400 : 0, secure }));
+        return redirect(res, safeBack(form.next));
+      }
+      if (path === '/' && !active && !(user && !member && genesis)) return send(res, 200, view('THREELABX', `<div class="welcome"><p class="lede">${t('Mint times, raffles and project notes for the threelabx Discord. Members only.')}</p><p>${t('Log in with the Discord account you use in the server.')} ${genesis ? t('Access follows your member role in the server, or holding a {name}.', { name: escape(genesis.config.name) }) : t('Access follows your member role in the server.')}</p><a class="button" href="/login">${t('Log in with Discord')}</a></div>`, t("The threelabx members' site")));
       if (!user) return send(res, 401, view(t('Login required'), `<a href="/login">${t('Login with Discord')}</a>`));
       if (row?.blocked) return send(res, 403, view(t('Access blocked'), `<p>${t('Your access was removed by an admin.')}</p>`));
       if (!member && genesis) {
@@ -156,7 +170,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
       let data;
       if (post) { data = await readForm(req); if (typeof data === 'number') return send(res, data, view(data === 413 ? t('Too large') : t('Unsupported input'), '')); }
       if (path === '/' && !post) {
-        return send(res, 200, view('ThreeLabs', dashboard(db, user), t('Coming up')));
+        return send(res, 200, view('THREELABX', dashboard(db, user), t('Coming up')));
       }
       const ctx = { req, res, url, path, post, data, user, admin, db, view, origin, genesis };
       for (const feature of features) if (await feature.handle(ctx)) return;
@@ -255,5 +269,5 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
   const genesis = genesisConfig(process.env);
   const list = x => (x || '').split(',').map(s => s.trim()).filter(Boolean);
   const app = createApp({ dbPath: DB_PATH || 'radar.db', adminIds: list(ADMIN_DISCORD_IDS), secret: SESSION_SECRET, origin: ORIGIN, clientId: DISCORD_CLIENT_ID, clientSecret: DISCORD_CLIENT_SECRET, guildId: (DISCORD_GUILD_ID || '').trim(), memberRoleIds: list(DISCORD_MEMBER_ROLE_IDS), submissionPoints: POINTS_PER_APPROVED_SUBMISSION ? Number(POINTS_PER_APPROVED_SUBMISSION) : DEFAULT_SUBMISSION_POINTS, genesis });
-  app.listen(Number(PORT || 3000), '127.0.0.1', () => console.log(`ThreeLabs listening on 127.0.0.1:${PORT || 3000}`));
+  app.listen(Number(PORT || 3000), '127.0.0.1', () => console.log(`THREELABX listening on 127.0.0.1:${PORT || 3000}`));
 }
