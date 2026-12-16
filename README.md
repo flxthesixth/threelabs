@@ -18,6 +18,11 @@ Admins add mints, raffles, projects and updates from the same pages, and manage 
 
 Live site: https://threelabs.flx.my.id/
 
+## Recent changes
+
+- `8bd415b` (16 Dec 2026): rebrand to THREELABX (display text only — service, domain, repo name unchanged for now); admin "view as member" toggle (`/admin/view-as`, `tl_viewas` cookie, session-only, never changes stored role); "Mine" label -> "Foto Profile Discord"; times now show in the visitor's device timezone via `public/tz.js` (WITA is the no-JS fallback); CSP `script-src 'self'` now applies site-wide (was wallet-page only).
+- Pending, needs Felix's DNS/Discord-portal steps before it can happen: move domain to `threelabx.flx.my.id`, then rename `threelabs.service` and the GitHub repo to match.
+
 ## Who gets in
 
 Members log in with Discord. With `DISCORD_GUILD_ID` set, login also asks Discord for permission to read the person's membership in that one server (scope `guilds.members.read`), and anyone in the threelabx server who holds one of the roles in `DISCORD_MEMBER_ROLE_IDS` gets in automatically. Leave `DISCORD_MEMBER_ROLE_IDS` empty to let every server member in.
