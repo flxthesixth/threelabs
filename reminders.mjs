@@ -1,6 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
 import { formatWitaText as formatWita } from './lib/time.mjs';
 import { schema as watchlistSchema } from './lib/watchlist.mjs';
+import { t, withPrefs, LANGS } from './lib/i18n.mjs';
+
+// Language: each watchlist DM is written in the member's language (members.lang, saved by the site from the
+// language menu), and English when none is saved. Channel posts go to everyone, so they carry English first and
+// Indonesian below it. inLang() runs a message builder in one language; both() joins the two versions.
+const inLang = (lang, fn) => withPrefs({ lang: LANGS.includes(lang) ? lang : 'en' }, fn);
+const both = fn => { const en = inLang('en', fn), id = inLang('id', fn); return en === id ? en : `${en}\n\n${id}`; };
 
 const WEBHOOK = /^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[\w-]+$/;
 
@@ -18,7 +25,7 @@ export async function sendReminders(db, webhook, today, fetcher = fetch) {
   let count = 0;
   for (const x of dueReminders(db, today)) {
     if (db.prepare('SELECT 1 FROM reminder_sent WHERE opportunity_id=? AND deadline=?').get(x.id, x.deadline)) continue;
-    const text = `Deadline tomorrow: ${x.title.slice(0, 150)} (${x.deadline})\n${x.source}`;
+    const text = both(() => t('Deadline tomorrow: {title} ({date})', { title: x.title.slice(0, 150), date: x.deadline })) + `\n${x.source}`;
     const response = await fetcher(webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }) });
     if (!response.ok) throw new Error(`Discord reminder failed: HTTP ${response.status}`);
     db.prepare('INSERT OR IGNORE INTO reminder_sent(opportunity_id,deadline) VALUES(?,?)').run(x.id, x.deadline);
@@ -32,18 +39,19 @@ export async function sendReminders(db, webhook, today, fetcher = fetch) {
 // nearest reminder goes out, so members never get "24 hours" and "1 hour" at the same moment.
 export const SLOTS = [{ key: '1h', ms: 3600 * 1000 }, { key: '24h', ms: 24 * 3600 * 1000 }];
 const hasTable = (db, name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
-const until = ms => ms < 90 * 60 * 1000 ? `${Math.max(1, Math.round(ms / 60000))} minutes` : `${Math.round(ms / 3600000)} hours`;
+const until = ms => ms < 90 * 60 * 1000 ? t('{n} minutes', { n: Math.max(1, Math.round(ms / 60000)) }) : t('{n} hours', { n: Math.round(ms / 3600000) });
 
 export function dueEvents(db, now = new Date(), origin = '') {
   const nowIso = now.toISOString(), horizon = new Date(now.getTime() + SLOTS.at(-1).ms).toISOString();
   const events = [];
   if (hasTable(db, 'mints')) for (const m of db.prepare("SELECT m.id, m.project_id, m.phase, m.starts_at, m.price, p.name project FROM mints m JOIN projects p ON p.id=m.project_id WHERE m.status='scheduled' AND m.starts_at > ? AND m.starts_at <= ? ORDER BY m.starts_at").all(nowIso, horizon)) {
-    events.push({ kind: 'mint', id: m.id, projectId: m.project_id, project: m.project, at: m.starts_at, text: left => `Mint reminder: ${m.project} ${m.phase} starts in ${left}, ${formatWita(m.starts_at)}${m.price ? `, price ${m.price}` : ''}.\n${origin}/mints/${m.id}` });
+    events.push({ kind: 'mint', id: m.id, projectId: m.project_id, project: m.project, at: m.starts_at, text: ms => t('Mint reminder: {project} {phase} starts in {left}, {when}', { project: m.project, phase: t(m.phase), left: until(ms), when: formatWita(m.starts_at) }) + (m.price ? t(', price {price}', { price: m.price }) : '') + '.', link: `${origin}/mints/${m.id}` });
   }
   if (hasTable(db, 'raffles')) for (const r of db.prepare("SELECT id, title, prize, closes_at FROM raffles WHERE status='open' AND opens_at <= ? AND closes_at > ? AND closes_at <= ? ORDER BY closes_at").all(nowIso, nowIso, horizon)) {
-    events.push({ kind: 'raffle_close', id: r.id, at: r.closes_at, text: left => `Raffle closing in ${left}: ${r.title} (prize: ${r.prize}). Join before ${formatWita(r.closes_at)}.\n${origin}/raffles/${r.id}` });
+    events.push({ kind: 'raffle_close', id: r.id, at: r.closes_at, text: ms => t('Raffle closing in {left}: {title} (prize: {prize}). Join before {when}.', { left: until(ms), title: r.title, prize: r.prize, when: formatWita(r.closes_at) }), link: `${origin}/raffles/${r.id}` });
   }
-  return events.map(e => ({ ...e, due: SLOTS.filter(s => Date.parse(e.at) - now.getTime() <= s.ms).map(s => s.key), left: until(Date.parse(e.at) - now.getTime()) })).filter(e => e.due.length);
+  // ms: time left until the event. e.text(ms) is the message in the current language (see inLang), without the link.
+  return events.map(e => ({ ...e, due: SLOTS.filter(s => Date.parse(e.at) - now.getTime() <= s.ms).map(s => s.key), ms: Date.parse(e.at) - now.getTime() })).filter(e => e.due.length);
 }
 
 export async function sendEventReminders(db, { webhook, origin, roleId = '', now = new Date(), fetcher = fetch }) {
@@ -56,10 +64,10 @@ export async function sendEventReminders(db, { webhook, origin, roleId = '', now
     const response = await fetcher(webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!response.ok) throw new Error(`Discord reminder failed: HTTP ${response.status}`);
   };
-  const outbox = dueEvents(db, now, origin).filter(e => !logged(e, e.due[0])).map(e => ({ ...e, content: e.text(e.left) }));
+  const outbox = dueEvents(db, now, origin).filter(e => !logged(e, e.due[0])).map(e => ({ ...e, content: `${both(() => e.text(e.ms))}\n${e.link}` }));
   if (hasTable(db, 'raffles')) for (const r of db.prepare("SELECT id, title, drawn_at FROM raffles WHERE status='drawn' AND drawn_at >= ?").all(new Date(now.getTime() - 86400000).toISOString())) {
     const e = { kind: 'raffle_drawn', id: r.id, at: r.drawn_at, due: ['drawn'] };
-    if (!logged(e, 'drawn')) outbox.push({ ...e, content: `Raffle drawn: ${r.title}. Check the winners on the site.\n${origin}/raffles/${r.id}` });
+    if (!logged(e, 'drawn')) outbox.push({ ...e, content: `${both(() => t('Raffle drawn: {title}. Check the winners on the site.', { title: r.title }))}\n${origin}/raffles/${r.id}` });
   }
   for (const e of outbox) {
     await post(e.content.slice(0, 1900));
@@ -102,11 +110,14 @@ export async function sendWatchlistDms(db, { botToken, origin, now = new Date(),
   };
   const logged = (memberId, e) => db.prepare('SELECT 1 FROM dm_log WHERE member_id=? AND mint_id=? AND at=? AND slot=?').get(memberId, e.id, e.at, e.due[0]);
   const log = (memberId, e, status) => { for (const slot of e.due) db.prepare('INSERT OR IGNORE INTO dm_log(member_id,mint_id,at,slot,status,sent_at) VALUES(?,?,?,?,?,?)').run(memberId, e.id, e.at, slot, status, now.toISOString()); };
+  // Databases from before the language column (the site adds it on start) are read as English.
+  const hasLang = db.prepare('PRAGMA table_info(members)').all().some(c => c.name === 'lang');
   let sent = 0, first = true;
   for (const e of dueEvents(db, now, origin).filter(x => x.kind === 'mint')) {
-    const followers = db.prepare('SELECT w.member_id FROM watchlist w JOIN members m ON m.id=w.member_id AND m.blocked=0 WHERE w.project_id=? ORDER BY w.member_id').all(e.projectId).map(x => x.member_id);
-    const content = `${e.text(e.left)}\nYou get this because you follow ${e.project} on THREELABX. Unfollow: ${origin}/watchlist`.slice(0, 1900);
-    for (const memberId of followers) {
+    const followers = db.prepare(`SELECT w.member_id, ${hasLang ? 'm.lang' : "''"} lang FROM watchlist w JOIN members m ON m.id=w.member_id AND m.blocked=0 WHERE w.project_id=? ORDER BY w.member_id`).all(e.projectId);
+    const message = lang => inLang(lang, () => `${e.text(e.ms)}\n${e.link}\n${t('You get this because you follow {project} on THREELABX. Unfollow: {link}', { project: e.project, link: `${origin}/watchlist` })}`).slice(0, 1900);
+    for (const { member_id: memberId, lang } of followers) {
+      const content = message(lang);
       if (logged(memberId, e)) continue;
       if (!first) await sleep(gapMs);
       first = false;

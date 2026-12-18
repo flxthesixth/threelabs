@@ -38,7 +38,7 @@ export function dashboard(db, user, now = new Date().toISOString()) {
   const updates = latestUpdates(db, 5);
   const updateList = updates.length ? `<ul class="compact">${updates.map(u => `<li><a href="/projects/${u.project_id}">${escape(u.title)}</a><p class="meta">${escape(u.project)}, ${dateWita(u.created_at)}</p></li>`).join('')}</ul>` : `<p class="empty">${t('No updates yet.')}</p>`;
 
-  return `<p class="lede">${t('{today}. All times are WITA.', { today: escape(todayWita(now)) })}</p>`
+  return `<p class="lede">${t('{today}. All times are {zone}.', { today: escape(todayWita(now)), zone: '<span data-tz-zone>WITA</span>' })}</p>`
     + `<section class="you" aria-label="${escape(t('You'))}">${you}</section>`
     + rightNow
     + `<div class="dash"><div class="main-col">${sectionHead(t('Next mints'), '/mints', t('Full schedule'))}${rows(mints.map(mintCard), t('No mints scheduled.'))}</div>`

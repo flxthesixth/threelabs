@@ -16,15 +16,14 @@ import * as wallet from './routes/wallet.mjs';
 import * as points from './routes/points.mjs';
 import * as mine from './routes/mine.mjs';
 import * as watchlist from './routes/watchlist.mjs';
+import { reviewQueue, membersPage, usagePage, ruleChecks } from './routes/admin.mjs';
 import { award, DEFAULT_SUBMISSION_POINTS } from './lib/points.mjs';
 import { t, withPrefs, LANGS, THEMES } from './lib/i18n.mjs';
 
 // Order matters only for schema: wallet adds an index on members.wallet, added below.
 const features = [projects, mints, raffles, wallet, points, mine, watchlist];
 
-const extraLinks = x => `X: ${link(x.x_url)} · Discord: ${link(x.discord_url)} · ${t('Website')}: ${link(x.website_url)} · ${t('Marketplace')}: ${link(x.marketplace_url)}`;
 const tzScript = readFileSync(new URL('./public/tz.js', import.meta.url), 'utf8');
-const ruleChecks = x => `A: ${t('Source provided (identity unverified)')} · B: ${t('Identity: unverified')} · C: ${x.tasks?.trim() && x.deadline ? t('Tasks and deadline provided') : t('Tasks or deadline unverified')}`;
 const CATEGORIES = ['Airdrop', 'NFT', 'Testnet', 'Other'];
 const categoryOptions = (selected = '') => CATEGORIES.map(c => `<option value="${c}"${c === selected ? ' selected' : ''}>${t(c)}</option>`).join('');
 const safeNext = x => typeof x === 'string' && /^\/[a-z0-9/_-]{0,150}$/i.test(x) && !x.startsWith('//') && !['/login', '/callback', '/logout'].includes(x) ? x : '/opportunities';
@@ -57,7 +56,7 @@ CREATE TABLE IF NOT EXISTS task_progress(member_id TEXT NOT NULL, opportunity_id
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
   // Additive migrations: existing databases keep their rows; whitelisted members become 'manual' members.
   const added = { submissions: { category: "TEXT NOT NULL DEFAULT ''", discord_url: "TEXT NOT NULL DEFAULT ''", website_url: "TEXT NOT NULL DEFAULT ''", marketplace_url: "TEXT NOT NULL DEFAULT ''" },
-    members: { source: "TEXT NOT NULL DEFAULT 'manual'", blocked: 'INTEGER NOT NULL DEFAULT 0', checked_at: "TEXT NOT NULL DEFAULT ''", username: "TEXT NOT NULL DEFAULT ''", roles: "TEXT NOT NULL DEFAULT '[]'", wallet: "TEXT NOT NULL DEFAULT ''", wallet_verified_at: "TEXT NOT NULL DEFAULT ''" } };
+    members: { source: "TEXT NOT NULL DEFAULT 'manual'", blocked: 'INTEGER NOT NULL DEFAULT 0', checked_at: "TEXT NOT NULL DEFAULT ''", username: "TEXT NOT NULL DEFAULT ''", roles: "TEXT NOT NULL DEFAULT '[]'", wallet: "TEXT NOT NULL DEFAULT ''", wallet_verified_at: "TEXT NOT NULL DEFAULT ''", lang: "TEXT NOT NULL DEFAULT ''" } };
   for (const [table, columns] of Object.entries(added)) for (const [column, type] of Object.entries(columns)) if (!db.prepare(`PRAGMA table_info(${table})`).all().some(x => x.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   for (const feature of features) feature.schema(db);
   for (const id of adminIds) db.prepare("INSERT INTO members(id,role) VALUES(?,'admin') ON CONFLICT(id) DO UPDATE SET role='admin', blocked=0").run(id);
@@ -65,6 +64,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
   const clearState = cookie('radar_state', '', { maxAge: 0, secure });
   // signedIn: the person has a session (Discord login worked) but is not a member, so the genesis NFT pages are open to them.
   const pending = (id, signedIn = false) => `<p>${t('Access is for threelabx members. Join the threelabx Discord server and get the member role, then log in again.')}</p>${signedIn ? genesisAccess.offer(genesis) : ''}${id ? `<p>${t('Your Discord ID: {id}', { id: escape(id) })}</p>` : ''}<p><a href="/login">${t('Login with Discord')}</a></p>`;
+  const rememberLang = (id, value) => db.prepare('UPDATE members SET lang=? WHERE id=?').run(value, id);
   const parseCookies = req => Object.fromEntries((req.headers.cookie || '').split(';').map(x => x.trim().split('=')));
   // Every request runs with the visitor's language and colour scheme (cookies tl_lang and tl_theme), see lib/i18n.mjs.
   const server = http.createServer((req, res) => { const c = parseCookies(req); return withPrefs({ lang: c.tl_lang, theme: c.tl_theme }, () => handleRequest(req, res)); });
@@ -72,12 +72,16 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
     try {
       const url = new URL(req.url, base), path = url.pathname;
       if (path === '/fonts/schibsted-grotesk.woff2' && req.method === 'GET') return sendFont(res);
+      // No icon yet: answer the browser's automatic request with an empty reply instead of a 404 page.
+      if (path === '/favicon.ico' && req.method === 'GET') { res.writeHead(204, { 'cache-control': 'public, max-age=86400' }); return res.end(); }
       if (path === '/tz.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' }); return res.end(tzScript); }
       const cookies = parseCookies(req);
       const session = verify(cookies.radar_session, secret);
       const user = testMode && req.socket.remoteAddress?.includes('127.0.0.1') && req.headers['x-test-user'] ? String(req.headers['x-test-user']) : session?.id;
       const row = user ? memberRow(db, user) : null;
       const member = row && !row.blocked ? row : null;
+      // The Discord bot writes DMs in the member's language, so the site keeps the member's latest choice (tl_lang).
+      if (member && LANGS.includes(cookies.tl_lang) && member.lang !== cookies.tl_lang) rememberLang(member.id, cookies.tl_lang);
       const recheck = needsRecheck(member);
       const active = member && !recheck ? member : null;
       const realAdmin = active?.role === 'admin';
@@ -95,6 +99,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         const value = form[pref[1]], allowed = pref[1] === 'lang' ? LANGS : THEMES;
         if (!allowed.includes(value)) return send(res, 400, view(t('Unsupported input'), ''));
         res.setHeader('set-cookie', cookie(pref[1] === 'lang' ? 'tl_lang' : 'tl_theme', value, { maxAge: PREF_DAYS * 86400, secure }));
+        if (pref[1] === 'lang' && member) rememberLang(member.id, value);
         return redirect(res, safeBack(form.next));
       }
       if (path === '/login' && !post) {
@@ -183,8 +188,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
       }
       if (path === '/reviews') {
         if (!admin) return send(res, 403, view(t('Forbidden'), ''));
-        const rows = db.prepare("SELECT * FROM submissions WHERE status='pending' ORDER BY id DESC").all();
-        return send(res, 200, view(t('Review queue'), rows.map(x => `<article><h2>${escape(x.title)}</h2><p>${escape(x.project)} · ${escape(t(x.category || 'Other'))} · ${t('Official')}: ${link(x.source)} · ${extraLinks(x)} · ${t('Deadline')}: ${escape(x.deadline || t('Unknown'))}</p><p>${ruleChecks(x)}</p><p>${t('Tasks')}: ${escape(x.tasks)}</p>${form(`/reviews/${x.id}`, `<label>${t('Reason / evidence')}<input name="reason" required></label><label>${t('Decision')}<select name="decision"><option value="approve">${t('Approve')}</option><option value="reject">${t('Reject')}</option></select></label>`, t('Review'))}</article>`).join('') || `<p>${t('Queue empty.')}</p>`));
+        return send(res, 200, view(t('Review queue'), reviewQueue(db)));
       }
       let m = path.match(/^\/reviews\/(\d+)$/);
       if (m && post) {
@@ -217,7 +221,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
         const tasks = x.tasks.split('\n').map(t => t.trim()).filter(Boolean);
         const progress = db.prepare('SELECT task_number,status FROM task_progress WHERE member_id=? AND opportunity_id=?').all(user, x.id);
         const ext = [['X', x.x_url], ['Discord', x.discord_url], [t('Website'), x.website_url], [t('Marketplace'), x.marketplace_url]].map(([k, u]) => [k, externalLink(u, t('Open'))]);
-        return send(res, 200, view(x.title, `${facts([[t('Project'), `<a href="/projects/${x.project_id}">${escape(x.name)}</a>`], [t('Status'), escape(t(x.status))], [t('Category'), escape(t(x.category || 'Other'))], [t('Deadline'), escape(x.deadline || t('Unknown'))], [t('Official source'), link(x.source)], ...ext], true)}<p class="fine">${ruleChecks(x).split(' · ').join('. ')}. ${t('Submitted {when} UTC.', { when: escape(x.created_at) })}</p>${tasks.length ? `<h2>${t('Tasks')}</h2>` : ''}${rows(tasks.map((task, i) => { const done = progress.find(p => p.task_number === i)?.status === 'done'; return `<li class="row plain"><div><p>${escape(task)}</p><p class="meta">${done ? `<span class="state done">${t('done')}</span>` : `<span class="state">${t('todo')}</span>`}</p>${form(`/tasks/${x.id}/${i}`, `<input type="hidden" name="status" value="${done ? 'todo' : 'done'}">`, done ? t('Reset') : t('Mark done')).replace('<form ', `<form class="${done ? 'quiet' : ''}" `)}</div></li>`; }), '')}`));
+        return send(res, 200, view(x.title, `${facts([[t('Project'), `<a href="/projects/${x.project_id}">${escape(x.name)}</a>`], [t('Status'), escape(t(x.status))], [t('Category'), escape(t(x.category || 'Other'))], [t('Deadline'), escape(x.deadline || t('Unknown'))], [t('Official source'), link(x.source)], ...ext], true)}<p class="fine">${ruleChecks(x).join('. ')}. ${t('Submitted {when} UTC.', { when: escape(x.created_at) })}</p>${tasks.length ? `<h2>${t('Tasks')}</h2>` : ''}${rows(tasks.map((task, i) => { const done = progress.find(p => p.task_number === i)?.status === 'done'; return `<li class="row plain"><div><p>${escape(task)}</p><p class="meta">${done ? `<span class="state done">${t('done')}</span>` : `<span class="state">${t('todo')}</span>`}</p>${form(`/tasks/${x.id}/${i}`, `<input type="hidden" name="status" value="${done ? 'todo' : 'done'}">`, done ? t('Reset') : t('Mark done')).replace('<form ', `<form class="${done ? 'quiet' : ''}" `)}</div></li>`; }), '')}`));
       }
       m = path.match(/^\/tasks\/(\d+)\/(\d+)$/);
       if (m && post) {
@@ -246,17 +250,11 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
       }
       if (path === '/progress' && !post) {
         if (!admin) return send(res, 403, view(t('Forbidden'), ''));
-        const rows = db.prepare(`SELECT m.id, COUNT(t.opportunity_id) tracked, SUM(CASE WHEN t.status='done' THEN 1 ELSE 0 END) done FROM members m LEFT JOIN task_progress t ON t.member_id=m.id WHERE m.role='member' GROUP BY m.id ORDER BY m.id`).all();
-        return send(res, 200, view(t('Member task usage'), `<p>${t('Checklist activity is not proof of task completion or reward eligibility.')}</p>` + rows.map(x => `<article>${escape(x.id)} · ${t('{done} / {tracked} tracked tasks marked done', { done: x.done, tracked: x.tracked })}</article>`).join('')));
+        return send(res, 200, view(t('Member task usage'), usagePage(db)));
       }
       if (path === '/members' && !post) {
         if (!admin) return send(res, 403, view(t('Forbidden'), ''));
-        const actions = `<label>${t('Action')}<select name="role"><option value="member">${t('Keep as member (manual)')}</option><option value="admin">${t('Make admin')}</option><option value="block">${t('Block')}</option><option value="unblock">${t('Unblock')}</option><option value="remove">${t('Remove')}</option></select></label>`;
-        const rows = db.prepare('SELECT * FROM members ORDER BY blocked DESC, role, id').all();
-        const access = (guildId ? `<p>${memberRoleIds.length ? t('Discord members with a member role get in automatically and are re-checked every 24 hours.') : t('Discord members with any role get in automatically and are re-checked every 24 hours.')} ${t('Manual members and admins stay even without the role. Removing a Discord member only lasts until they log in again; use Block to keep someone out.')}</p>` : `<p>${t('Discord server check is off (no DISCORD_GUILD_ID), so only manually added members get in.')}</p>`)
-          + (genesis ? `<p>${t('Holders of the {name} (contract {contract}, chain {chain}) also get in after verifying the wallet that holds it, and are re-checked every 24 hours.', { name: escape(genesis.config.name), contract: `<code>${escape(genesis.config.contract)}</code>`, chain: genesis.config.chainId })}</p>` : `<p>${t('Genesis NFT access is off (GENESIS_NFT_CONTRACT, GENESIS_NFT_CHAIN_ID and GENESIS_NFT_RPC_URL are not set).')}</p>`);
-        const via = { discord: t('via Discord role'), nft: t('via genesis NFT'), manual: t('manual') };
-        return send(res, 200, view(t('Members'), access + form('/members/add', field('id', t('Discord user ID'), 'text', true) + `<label>${t('Role')}<select name="role"><option value="member">${t('member')}</option><option value="admin">${t('admin')}</option></select></label>`, t('Add manually')) + rows.map(x => `<article>${escape(x.id)}${x.username ? ` · ${escape(x.username)}` : ''} · ${escape(t(x.role))} · ${via[x.source] || t('manual')}${x.blocked ? ` · ${t('BLOCKED')}` : ''}${x.checked_at ? ` · ${t('checked {when} UTC', { when: escape(x.checked_at.slice(0, 16).replace('T', ' ')) })}` : ''}${x.id === user ? '' : form(`/members/${escape(x.id)}`, actions, t('Apply'))}</article>`).join('')));
+        return send(res, 200, view(t('Members'), membersPage(db, { user, guildId, memberRoleIds, genesis })));
       }
       return send(res, 404, view(t('Not found'), ''));
     } catch (e) { console.error('request error:', e); send(res, 500, page(t('Server error'), `<p>${t('Try again later.')}</p>`)); }

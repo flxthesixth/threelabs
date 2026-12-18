@@ -204,7 +204,7 @@ test('the dashboard shows the member, what is live, the schedule, raffles and up
     assert.equal((await t.post(ALICE, `${raffle.headers.get('location')}/enter`)).status, 303);
     const home = await (await t.get(ALICE, '/')).text();
     assert.match(home, /<h1>Coming up<\/h1>/);
-    assert.match(home, /All times are WITA/);
+    assert.match(home, /All times are <span data-tz-zone>WITA<\/span>/);
     assert.match(home, /<dt>Wallet<\/dt><dd><a href="\/wallet">Verified<\/a>/);
     assert.match(home, /<dt>Open raffles you are in<\/dt><dd><a href="\/mine">1 of 1<\/a>/);
     assert.match(home, /<dt>Next mint<\/dt><dd><a href="\/mints\/\d+">Later Proj<\/a>/);
@@ -222,7 +222,7 @@ test('the header: sections in one row, Admin menu only for admins, Mine as the m
   try {
     const member = await (await t.get(ALICE, '/mints')).text();
     assert.match(member, /<nav class="sections" aria-label="Sections"><a href="\/mints" aria-current="page">Mints<\/a>/);
-    assert.match(member, /<a class="cta" href="\/mine">Foto Profile Discord<\/a>/);
+    assert.match(member, /<a class="cta" href="\/mine"><span class="long">Foto Profile Discord<\/span><span class="short">Profile<\/span><\/a>/);
     assert.match(member, /<details class="mobile-menu">/);
     assert.doesNotMatch(member, /<summary[^>]*>Admin|href="\/reviews"/);
     const admin = await (await t.get(ADMIN, '/members')).text();

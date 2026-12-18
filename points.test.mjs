@@ -104,7 +104,7 @@ test('the Mine page gathers wallet, points, raffles, wins, mints and submissions
   try {
     const empty = await (await t.get(ALICE, '/mine')).text();
     assert.match(empty, /<h1>Foto Profile Discord<\/h1>/);
-    assert.match(empty, /href="\/mine" aria-current="page">Foto Profile Discord</);
+    assert.match(empty, /href="\/mine" aria-current="page"><span class="long">Foto Profile Discord</);
     assert.match(empty, /Verify a wallet/);
     assert.match(empty, /<dt>Wins<\/dt><dd>0<\/dd>/);
     await t.post(ADMIN, '/mints', { project: 'RISETRONAUTS', phase: 'WL', starts: witaIn(24 * HOUR), price: '0.01 ETH' });

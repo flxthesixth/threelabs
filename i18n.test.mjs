@@ -13,7 +13,7 @@ const ADMIN = '100000000000000099', ALICE = '100000000000000001';
 
 // Every literal t('...') key in the source, so a new English text cannot ship without its Indonesian text.
 function sourceKeys() {
-  const files = ['app.mjs', ...readdirSync('lib').filter(f => f.endsWith('.mjs') && f !== 'i18n.mjs' && f !== 'i18n-id.mjs').map(f => `lib/${f}`), ...readdirSync('routes').filter(f => f.endsWith('.mjs')).map(f => `routes/${f}`)];
+  const files = ['app.mjs', 'reminders.mjs', ...readdirSync('lib').filter(f => f.endsWith('.mjs') && f !== 'i18n.mjs' && f !== 'i18n-id.mjs').map(f => `lib/${f}`), ...readdirSync('routes').filter(f => f.endsWith('.mjs')).map(f => `routes/${f}`)];
   const keys = new Set();
   for (const f of files) {
     const s = readFileSync(f, 'utf8');
@@ -157,7 +157,7 @@ test('pages follow the saved language and theme', async () => {
     assert.match(light, /<html lang="en" data-theme="light">/);
     assert.match(await (await s.get('/', { cookie: 'tl_lang=xx; tl_theme=neon' })).text(), /<html lang="en">/, 'unknown values are ignored');
     const home = await (await s.get('/', { user: ALICE, cookie: 'tl_lang=id' })).text();
-    assert.match(home, /Semua waktu dalam WITA/);
+    assert.match(home, /Semua waktu dalam <span data-tz-zone>WITA<\/span>/);
     assert.match(home, />Keluar</);
     assert.match(home, /aria-label="Bagian"/);
     for (const word of ['Mint', 'Raffle', 'Peluang', 'Proyek', 'Kabar', 'Foto Profile Discord']) assert.match(home, new RegExp(`>${word}<`));

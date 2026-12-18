@@ -7,7 +7,10 @@
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--ground:#12171b;--surface:#1a2126;--ink:#e6e9e4;--muted:#9aa5ab;--line:#2c353b;--line-strong:#46525a;--link:#8fa6ff;--link-hover:#b6c5ff;--mark:#f3dd4c;--live:#4cc38a;--off:#f08a5d;--on-ink:#12171b;--ink-hover:#ffffff;--on-mark:#142028;--shadow:rgba(0,0,0,.5);--shadow-soft:rgba(0,0,0,.45);--focus-ring:rgba(143,166,255,.3)}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;background:var(--ground);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"tnum" 1}
+body{margin:0;min-height:100vh;background:var(--ground);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif}
+/* Even-width figures only where numbers stack in columns. In this font the "tnum" feature also widens commas, full
+   stops and colons, so it must stay off running text (it put a gap before every comma and full stop). */
+td.num,.when .d{font-variant-numeric:tabular-nums}
 a{color:var(--link);text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}
 a:hover{color:var(--link-hover);text-decoration-thickness:2px}
 :focus-visible{outline:3px solid var(--link);outline-offset:2px;border-radius:2px}
@@ -63,7 +66,8 @@ small{font-size:14px;color:var(--muted)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .theme-switch .to-dark{display:none}:root:not([data-theme=light]) .theme-switch .to-light{display:inline-flex}}
 .cta .short{display:none}
 @media(max-width:1059px){
-  .sections,.account>.quiet,.account>.logout{display:none}
+  .sections,.account>.quiet,.account>.logout,.account>.view-as{display:none}
+  .sheet .view-as button{margin-top:14px}
   .mobile-menu{display:block}
   .mobile-menu summary{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;margin-left:4px;border-radius:10px;color:var(--ink)}
   .mobile-menu[open] summary{background:var(--ground)}
@@ -83,6 +87,14 @@ small{font-size:14px;color:var(--muted)}
   .mobile-menu summary{width:40px;margin-left:0}
   .cta .long{display:none}
   .cta .short{display:inline}
+}
+/* Narrow phones (360px and below): a smaller name and tighter gaps keep the whole row on screen. */
+@media(max-width:400px){
+  .site-header .bar{gap:8px;padding-left:12px;padding-right:12px}
+  .brand{font-size:18px}
+  .site-header .lang-menu summary{padding:0 6px}
+  .theme-switch button{width:34px}
+  .cta{padding:0 12px;font-size:14px}
 }
 
 main{padding-top:40px;padding-bottom:88px}
@@ -153,8 +165,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--link);bo
 button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border:1px solid var(--ink);border-radius:var(--radius);background:var(--ink);color:var(--on-ink);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;transition:background-color .12s,transform .06s}
 button:hover,.button:hover{background:var(--ink-hover);border-color:var(--ink-hover);color:var(--on-ink);text-decoration:none}
 button:active,.button:active{transform:translateY(1px)}
-.button.secondary,form.quiet button{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
-.button.secondary:hover,form.quiet button:hover{background:var(--ground);color:var(--ink);border-color:var(--line-strong)}
+.button.secondary,button.secondary,form.quiet button{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
+.button.secondary:hover,button.secondary:hover,form.quiet button:hover{background:var(--ground);color:var(--ink);border-color:var(--line-strong)}
 main>form button+button{margin-left:8px}
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin:20px 0}
 .actions form{margin:0}
@@ -182,6 +194,20 @@ main>form button+button{margin-left:8px}
 .compact li{padding:12px 0;border-bottom:1px solid var(--line)}
 .compact a{font-weight:650}
 .compact .meta{margin-top:2px;font-size:14px}
+
+/* Admin lists: forms inside a row sit flat on the row, fields and button on one wrapping line. */
+.row form{margin:14px 0 0;padding:0;background:none;border:0;border-radius:0;max-width:none}
+.row form .actions{margin:4px 0 0}
+.row form.decide{max-width:640px}
+.inline-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px}
+.inline-form label{flex:1 1 220px;margin:0;min-width:0}
+.inline-form label.narrow{flex:0 1 160px}
+.inline-form button{flex:none}
+main>form.inline-form{max-width:720px}
+.row h4{margin:14px 0 4px;font-size:14px;font-weight:650;color:var(--muted)}
+.task-list{margin:0;padding-left:22px;max-width:var(--measure)}
+.task-list li{padding:2px 0}
+.panel p{font-size:15px}
 
 /* Signed-out home. */
 .welcome .button{margin-top:6px}
